@@ -40,7 +40,7 @@ jobs:
         run: choco install innosetup --yes --no-progress
 
       - name: Build Clickbot installer
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/WaX.iss'
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/Clickbot.iss'
 
       - name: Upload Clickbot installer and application
         uses: actions/upload-artifact@v4
