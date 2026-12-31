@@ -85,6 +85,49 @@ class WebTextMemory:
                     transitions[first][second] += 1
         return transitions
 
+    def suggest_for_field(self, label, max_words=18):
+        """Find a relevant learned phrase for a field using its label and saved text."""
+        terms = {w.casefold() for w in TOKEN_RE.findall(str(label or ""))}
+        terms -= STOP_WORDS
+        if not terms:
+            return ""
+        candidates = []
+        for page in self.pages:
+            text = page.get("text", "")
+            sentences = re.split(r"(?<=[.!?])\\s+|[\\n;]+", text)
+            for sentence in sentences:
+                sentence = sentence.strip(" \\t-:•")
+                if len(sentence) < 20 or len(sentence) > 240:
+                    continue
+                tokens = {w.casefold() for w in TOKEN_RE.findall(sentence)}
+                overlap = len(terms & tokens)
+                if overlap:
+                    candidates.append((overlap, len(sentence), sentence))
+        if candidates:
+            candidates.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+            return candidates[0][2][:240]
+        transitions = self.vocabulary()
+        starts = Counter()
+        for page in self.pages:
+            for word in TOKEN_RE.findall(page.get("text", "")):
+                word = word.casefold()
+                if word not in STOP_WORDS:
+                    starts[word] += 1
+        if not starts:
+            return ""
+        first = starts.most_common(1)[0][0]
+        output = [first]
+        for _ in range(max_words - 1):
+            choices = transitions.get(output[-1], Counter())
+            if not choices:
+                break
+            word, count = choices.most_common(1)[0]
+            if count < 2 or word in output[-5:]:
+                break
+            output.append(word)
+        phrase = " ".join(output)
+        return phrase if len(output) >= 4 else ""
+
     def suggest(self, prefix, max_words=12):
         """Continue a learned phrase only when the saved text contains a match."""
         words = TOKEN_RE.findall(str(prefix or ""))
