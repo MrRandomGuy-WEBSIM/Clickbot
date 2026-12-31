@@ -12,7 +12,7 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\Clickbot
 DefaultGroupName=Clickbot
 DisableProgramGroupPage=yes
-OutputDir=dist
+OutputDir=..\dist
 OutputBaseFilename=Clickbot-Setup
 Compression=lzma
 SolidCompression=yes
@@ -23,7 +23,7 @@ ArchitecturesInstallIn64BitMode=x64
 Uninstallable=yes
 
 [Files]
-Source: "dist\Clickbot.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\Clickbot.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Clickbot"; Filename: "{app}\Clickbot.exe"
