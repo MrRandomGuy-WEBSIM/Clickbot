@@ -125,7 +125,7 @@ class Clickbot:
                     if rect.width() < 4 or rect.height() < 4:
                         continue
                     control_type = info.control_type or "Control"
-                    if control_type not in ("Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton", "SplitButton"):
+                    if control_type not in ("Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton", "SplitButton", "ListItem", "TreeItem", "DataItem", "Thumb", "Image"):
                         continue
                     name = (info.name or "").strip()
                     if not name:
