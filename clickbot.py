@@ -29,6 +29,7 @@ BLOCKED_WORDS = {
     "delete", "remove", "erase", "format", "uninstall", "purchase",
     "buy", "pay", "send", "publish", "post", "submit", "transfer",
     "shutdown", "restart", "overwrite", "reset", "factory", "cancel",
+    "minimise", "minimize", "maximise", "maximize", "restore", "minimise button", "maximize button",
     "close", "exit", "quit", "discard", "revert", "clear", "yes", "confirm", "proceed", "accept",
 }
 INTERACTIVE_TYPES = {
@@ -319,8 +320,20 @@ class Clickbot:
                     rect = element.rectangle()
                     if rect.width() < 5 or rect.height() < 5:
                         continue
+                    # Ignore non-client title-bar controls and anything named
+                    # like a window-management command.
+                    win_left, win_top, win_right, win_bottom = win32gui.GetWindowRect(self.target_hwnd)
+                    title_height = max(28, win32api.GetSystemMetrics(win32con.SM_CYCAPTION) + 8)
+                    if rect.top < win_top + title_height:
+                        continue
                     name = (info.name or "").strip() or f"{kind} (unlabelled)"
-                    blocked = any(word in name.casefold() for word in BLOCKED_WORDS)
+                    lowered = name.casefold()
+                    blocked = any(word in lowered for word in BLOCKED_WORDS)
+                    if any(word in lowered for word in (
+                        "minimise", "minimize", "maximise", "maximize", "restore",
+                        "close window", "system menu", "title bar"
+                    )):
+                        blocked = True
                     found.append({
                         "element": element, "name": name, "type": kind,
                         "rect": rect, "blocked": blocked, "enabled": info.enabled
@@ -340,7 +353,12 @@ class Clickbot:
         try:
             if not self.target_hwnd or not win32gui.IsWindow(self.target_hwnd):
                 return visual
-            left, top, right, bottom = win32gui.GetWindowRect(self.target_hwnd)
+            # Scan only the client area. The title bar contains minimise,
+            # maximise and close controls, which are never task buttons.
+            client_left, client_top, client_right, client_bottom = win32gui.GetClientRect(self.target_hwnd)
+            origin_x, origin_y = win32gui.ClientToScreen(self.target_hwnd, (0, 0))
+            left, top = origin_x, origin_y
+            right, bottom = origin_x + client_right, origin_y + client_bottom
             if right - left < 100 or bottom - top < 100:
                 return visual
             screenshot = ImageGrab.grab(bbox=(left, top, right, bottom)).convert("RGB")
