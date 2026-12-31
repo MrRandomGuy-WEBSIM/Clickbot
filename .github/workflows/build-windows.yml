@@ -1,4 +1,4 @@
-name: Build WaX for Windows
+name: Build Clickbot for Windows
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
       - name: Build standalone executable
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name WaX
+          --name Clickbot
           --collect-all pywinauto
           --collect-all pynput
           --collect-all cv2
@@ -39,14 +39,14 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
 
-      - name: Build WaX installer
+      - name: Build Clickbot installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/WaX.iss'
 
-      - name: Upload WaX installer and application
+      - name: Upload Clickbot installer and application
         uses: actions/upload-artifact@v4
         with:
-          name: WaX-Windows
+          name: Clickbot-Windows
           path: |
-            dist/WaX-Setup.exe
-            dist/WaX.exe
+            dist/Clickbot-Setup.exe
+            dist/Clickbot.exe
           if-no-files-found: error
