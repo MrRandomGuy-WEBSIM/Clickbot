@@ -352,9 +352,19 @@ class Clickbot:
             if x.get("blocked"):
                 continue
             r = x["rect"]
+            access_key = ""
+            accelerator = ""
+            try:
+                if x.get("element") is not None:
+                    info = x["element"].element_info
+                    access_key = getattr(info, "access_key", "") or ""
+                    accelerator = getattr(info, "accelerator_key", "") or ""
+            except Exception:
+                pass
             result.append({"name": x["name"], "type": x["type"],
                            "left": int(r.left), "top": int(r.top),
-                           "right": int(r.right), "bottom": int(r.bottom)})
+                           "right": int(r.right), "bottom": int(r.bottom),
+                           "access_key": access_key, "accelerator_key": accelerator})
         return result
 
     def toggle_recording(self):
@@ -398,11 +408,16 @@ class Clickbot:
         if self.running:
             self.status.set("Stop autonomous mode before recording a demonstration.")
             return
+        try:
+            self.controls = self.inspect_controls()
+            self.root.after(0, self.populate)
+        except Exception:
+            self.controls = []
         self.demo_events = []
         self.demo_keys_down.clear()
         self.recording = True
         self.record_button.config(text="Stop recording")
-        self.status.set("Recording only while the selected programme is active. Avoid entering passwords.")
+        self.status.set("Recording clicks, cursor paths, shortcuts and typed text only in the selected programme. Do not enter passwords or private information.")
         self.mouse_listener = mouse.Listener(on_move=self._record_mouse_move,
                                              on_click=self._record_mouse_click)
         self.keyboard_listener = keyboard.Listener(on_press=self._record_key_press,
