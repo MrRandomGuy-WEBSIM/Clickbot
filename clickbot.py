@@ -18,13 +18,13 @@ SAFE_WORDS = {
     "continue": 3.0, "next": 2.8, "ok": 2.2, "open": 2.0,
     "save": 1.8, "apply": 1.6, "done": 1.5, "finish": 1.5,
     "start": 1.3, "search": 1.0, "browse": 0.8, "select": 0.7,
-    "yes": 0.4, "back": 0.2,
+    "back": 0.2,
 }
 BLOCKED_WORDS = {
     "delete", "remove", "erase", "format", "uninstall", "purchase",
     "buy", "pay", "send", "publish", "post", "submit", "transfer",
     "shutdown", "restart", "overwrite", "reset", "factory", "cancel",
-    "close", "exit", "quit", "discard", "revert", "clear",
+    "close", "exit", "quit", "discard", "revert", "clear", "yes", "confirm", "proceed", "accept",
 }
 INTERACTIVE_TYPES = {
     "Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox",
@@ -389,9 +389,13 @@ class Clickbot:
                 (tx, ty, win32con.WM_MOUSEMOVE),
                 (tx, ty, win32con.WM_LBUTTONUP),
             ]:
-                point = win32gui.ScreenToClient(self.target_hwnd, (x, y))
+                child = win32gui.WindowFromPoint((x, y))
+                root_owner = win32gui.GetAncestor(child, win32con.GA_ROOT)
+                if root_owner != self.target_hwnd:
+                    child = self.target_hwnd
+                point = win32gui.ScreenToClient(child, (x, y))
                 packed = win32api.MAKELONG(point[0], point[1])
-                win32gui.PostMessage(self.target_hwnd, msg,
+                win32gui.PostMessage(child, msg,
                                      win32con.MK_LBUTTON if msg == win32con.WM_MOUSEMOVE else 0,
                                      packed)
             self.set_status(f'Drag gesture: "{source["name"]}" to "{target["name"]}".')
