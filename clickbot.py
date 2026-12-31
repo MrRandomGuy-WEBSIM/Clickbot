@@ -171,6 +171,7 @@ class Clickbot:
         self.policy = NeuralPolicy()
         self.text_memory = WebTextMemory()
         self.last_page_learned = 0.0
+        self.learn_texts_var = tk.BooleanVar(value=True)
         self.action_count = 0
         self.cursor = VirtualCursor(root)
         self.recording = False
@@ -212,7 +213,7 @@ class Clickbot:
         ttk.Button(actions, text="Scan now", command=self.scan).pack(side="left")
         self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
         self.record_button.pack(side="left", padx=7)
-        ttk.Button(actions, text="Learn texts from programmes", command=self.learn_current_program_text).pack(side="left", padx=7)
+        ttk.Checkbutton(actions, text="Learn texts from programmes", variable=self.learn_texts_var).pack(side="left", padx=7)
 
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
@@ -665,7 +666,8 @@ class Clickbot:
             self.status.set("Choose a target programme first.")
             return
         self.busy = True
-        self.learn_current_program_text(automatic=True)
+        if self.learn_texts_var.get():
+            self.learn_current_program_text(automatic=True)
         self.status.set("Inspecting target programme…")
         threading.Thread(target=self._scan_worker, daemon=True).start()
 
@@ -757,7 +759,7 @@ class Clickbot:
             return "keyboard"
         if kind == "Edit":
             element.set_focus()
-            if not self._focused_field_is_password():
+            if self.learn_texts_var.get() and not self._focused_field_is_password():
                 try:
                     current = element.get_value()
                 except Exception:
@@ -819,7 +821,7 @@ class Clickbot:
                 if not win32gui.IsWindow(self.target_hwnd):
                     self.set_status("Target programme closed. Stopping.")
                     break
-                if time.monotonic() - self.last_page_learned > 15:
+                if self.learn_texts_var.get() and time.monotonic() - self.last_page_learned > 15:
                     self.learn_current_program_text(automatic=True)
                 self.controls = self.inspect_controls()
                 ranked = self.rank_controls()
