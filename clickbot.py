@@ -212,7 +212,7 @@ class Clickbot:
         ttk.Button(actions, text="Scan now", command=self.scan).pack(side="left")
         self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
         self.record_button.pack(side="left", padx=7)
-        ttk.Label(actions, text="Learns programme text automatically").pack(side="left", padx=7)
+        ttk.Button(actions, text="Learn texts from programmes", command=self.learn_current_program_text).pack(side="left", padx=7)
 
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
@@ -361,7 +361,7 @@ class Clickbot:
 
     def learn_current_program_text(self, automatic=False):
         if not self.target_window or not self.target_hwnd:
-            self.set_status("Choose a browser window first.")
+            self.set_status("Choose a programme first.")
             return False
         try:
             _, process_name = self._program_identity(self.target_hwnd)
@@ -385,15 +385,15 @@ class Clickbot:
             self.last_page_learned = time.monotonic()
             if learned:
                 self.set_status(
-                    f"Learned webpage text from {title[:70]}. "
+                    f"Learned programme text from {title[:70]}. "
                     f"{len(self.text_memory.pages)} pages are saved locally."
                 )
             elif not automatic:
-                self.set_status("No readable webpage text was available to learn.")
+                self.set_status("No readable programme text was available to learn.")
             return learned
         except Exception as exc:
             if not automatic:
-                self.set_status(f"Could not learn webpage text: {exc}")
+                self.set_status(f"Could not learn programme text: {exc}")
             return False
 
     def _focused_field_is_password(self):
