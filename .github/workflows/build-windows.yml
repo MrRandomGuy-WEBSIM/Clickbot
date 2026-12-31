@@ -42,11 +42,9 @@ jobs:
       - name: Build Clickbot installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/Clickbot.iss'
 
-      - name: Upload Clickbot installer and application
+      - name: Upload Clickbot installer
         uses: actions/upload-artifact@v4
         with:
-          name: Clickbot-Windows
-          path: |
-            dist/Clickbot-Setup.exe
-            dist/Clickbot.exe
+          name: Clickbot-Installer
+          path: dist/Clickbot-Setup.exe
           if-no-files-found: error
