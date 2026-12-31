@@ -790,15 +790,16 @@ class Clickbot:
             win32gui.SetFocus(hwnd)
             if kind == "NativeComboBox":
                 win32gui.SendMessage(hwnd, win32con.CB_SHOWDROPDOWN, 1, 0)
-                return "focused combo box"
+                self.press_enter_on_input(hwnd=hwnd)
+                return "pressed Enter in combo box"
             if self.learn_texts_var.get():
                 current = win32gui.GetWindowText(hwnd)
                 if not current and not self._focused_field_is_password():
                     suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
                     if suggestion:
                         win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, suggestion)
-                        return "typed learned text"
-            return "focused input"
+            self.press_enter_on_input(hwnd=hwnd)
+            return "pressed Enter in input"
         if kind == "VisualButton":
             rect = item["rect"]
             x = (rect.left + rect.right) // 2
@@ -831,7 +832,11 @@ class Clickbot:
             except Exception:
                 element.invoke()
                 return "invoked"
-        if kind in ("ComboBox", "List"):
+        if kind == "ComboBox":
+            element.set_focus()
+            self.press_enter_on_input(element=element)
+            return "pressed Enter in combo box"
+        if kind == "List":
             element.set_focus()
             self.post_key(win32con.VK_SPACE)
             return "keyboard"
@@ -846,11 +851,20 @@ class Clickbot:
                     suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
                     if suggestion:
                         element.set_edit_text(suggestion)
-                        return "typed learned text"
-            return "focused"
+            self.press_enter_on_input(element=element)
+            return "pressed Enter in input"
         element.set_focus()
         self.post_key(win32con.VK_RETURN)
         return "keyboard"
+
+    def press_enter_on_input(self, element=None, hwnd=None):
+        """Send Enter directly to the detected input Clickbot has focused."""
+        if hwnd:
+            win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+            win32gui.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+            return
+        if element is not None:
+            element.type_keys("{ENTER}", set_foreground=False)
 
     def post_key(self, key, modifiers=()):
         hwnd = self.target_hwnd
