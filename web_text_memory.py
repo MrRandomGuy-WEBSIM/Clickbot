@@ -94,9 +94,9 @@ class WebTextMemory:
         candidates = []
         for page in self.pages:
             text = page.get("text", "")
-            sentences = re.split(r"(?<=[.!?])\\s+|[\\n;]+", text)
+            sentences = re.split(r"(?<=[.!?])\s+|[\n;]+, text)
             for sentence in sentences:
-                sentence = sentence.strip(" \\t-:•")
+                sentence = sentence.strip(" \t-:•")
                 if len(sentence) < 20 or len(sentence) > 240:
                     continue
                 tokens = {w.casefold() for w in TOKEN_RE.findall(sentence)}
