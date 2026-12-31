@@ -212,9 +212,7 @@ class Clickbot:
         ttk.Button(actions, text="Scan now", command=self.scan).pack(side="left")
         self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
         self.record_button.pack(side="left", padx=7)
-        ttk.Button(actions, text="Learn webpage text", command=self.learn_current_webpage).pack(side="left", padx=7)
-        self.auto_type_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(actions, text="Auto-type learned text", variable=self.auto_type_var).pack(side="left", padx=5)
+        ttk.Label(actions, text="Learns programme text automatically").pack(side="left", padx=7)
 
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
@@ -361,20 +359,12 @@ class Clickbot:
         except Exception:
             return False
 
-    def learn_current_webpage(self, automatic=False):
+    def learn_current_program_text(self, automatic=False):
         if not self.target_window or not self.target_hwnd:
             self.set_status("Choose a browser window first.")
             return False
         try:
-            executable, process_name = self._program_identity(self.target_hwnd)
-            browser_names = ("chrome", "msedge", "firefox", "brave", "opera",
-                             "vivaldi", "browser", "waterfox", "librewolf")
-            identity = (executable + " " + process_name).casefold()
-            if not any(name in identity for name in browser_names):
-                if not automatic:
-                    self.set_status("Select a browser window to learn webpage text.")
-                return False
-
+            _, process_name = self._program_identity(self.target_hwnd)
             title = win32gui.GetWindowText(self.target_hwnd).strip()
             pieces = []
             for element in self.target_window.descendants():
@@ -675,7 +665,7 @@ class Clickbot:
             self.status.set("Choose a target programme first.")
             return
         self.busy = True
-        self.learn_current_webpage(automatic=True)
+        self.learn_current_program_text(automatic=True)
         self.status.set("Inspecting target programme…")
         threading.Thread(target=self._scan_worker, daemon=True).start()
 
@@ -767,13 +757,13 @@ class Clickbot:
             return "keyboard"
         if kind == "Edit":
             element.set_focus()
-            if self.auto_type_var.get() and not self._focused_field_is_password():
+            if not self._focused_field_is_password():
                 try:
                     current = element.get_value()
                 except Exception:
                     current = ""
                 if not current:
-                    suggestion = self.text_memory.suggest(item.get("name", ""))
+                    suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
                     if suggestion:
                         element.set_edit_text(suggestion)
                         return "typed learned text"
@@ -830,7 +820,7 @@ class Clickbot:
                     self.set_status("Target programme closed. Stopping.")
                     break
                 if time.monotonic() - self.last_page_learned > 15:
-                    self.learn_current_webpage(automatic=True)
+                    self.learn_current_program_text(automatic=True)
                 self.controls = self.inspect_controls()
                 ranked = self.rank_controls()
                 self.root.after(0, self.populate)
