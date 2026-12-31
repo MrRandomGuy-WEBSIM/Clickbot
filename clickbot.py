@@ -831,6 +831,7 @@ class Clickbot:
             return
         self.running = True
         self.start_button.config(state="disabled")
+        self.computer_button.config(state="disabled")
         self.stop_button.config(state="normal")
         self.status.set("Autonomous mode running. The on-screen Clickbot cursor shows each action. Click Stop at any time.")
         threading.Thread(target=self.agent_loop, daemon=True).start()
