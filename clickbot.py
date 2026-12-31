@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 import random
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -774,7 +775,7 @@ class Clickbot:
         self.start_button.config(state="disabled")
         self.computer_button.config(state="disabled")
         self.stop_button.config(state="normal")
-        self.status.set("Clickbot is using your computer. Press Esc at any time to stop.")
+        self.status.set("Clickbot is exploring the Windows desktop. It will open File Explorer if no usable app is found. Press Esc to stop.")
         self.computer_stop_listener = keyboard.Listener(
             on_press=self._computer_key_pressed
         )
@@ -786,25 +787,50 @@ class Clickbot:
             self.root.after(0, self.stop)
             return False
 
+    def _launch_desktop_app(self):
+        """Open File Explorer as a safe starting point when the desktop is idle."""
+        try:
+            subprocess.Popen(["explorer.exe"], close_fds=True)
+            self.set_status("No usable desktop controls found. Opening File Explorer…")
+            return True
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.set_status(f"Could not open File Explorer: {exc}")
+            return False
+
     def inspect_computer_controls(self):
-        """Collect controls from visible application windows, not Clickbot itself."""
+        """Inspect the desktop and open application windows without a chosen target."""
         original_hwnd, original_window = self.target_hwnd, self.target_window
         combined = []
         own_hwnd = self.root.winfo_id()
         try:
             candidates = []
+            foreground = win32gui.GetForegroundWindow()
+
             def collect(hwnd, _):
                 try:
-                    if (hwnd == own_hwnd or not win32gui.IsWindowVisible(hwnd)
-                            or not win32gui.GetWindowText(hwnd).strip()
-                            or win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
+                    if hwnd == own_hwnd or not win32gui.IsWindowVisible(hwnd):
                         return
-                    if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
+                    title = win32gui.GetWindowText(hwnd).strip()
+                    class_name = win32gui.GetClassName(hwnd)
+                    # Include shell surfaces (desktop/taskbar) even when they
+                    # have no caption. Exclude Clickbot's own window and tooltips.
+                    shell_surface = class_name in (
+                        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
+                    )
+                    if not title and not shell_surface:
+                        return
+                    if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                        return
+                    ex_style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+                    if ex_style & win32con.WS_EX_TOOLWINDOW:
                         return
                     candidates.append(hwnd)
                 except Exception:
                     pass
+
             win32gui.EnumWindows(collect, None)
+            # Scan the currently active app first, then the rest of the desktop.
+            candidates.sort(key=lambda hwnd: (hwnd != foreground, hwnd))
             for hwnd in candidates:
                 if not self.running:
                     break
@@ -1124,6 +1150,15 @@ class Clickbot:
                 self.root.after(0, self.populate)
                 if not ranked:
                     idle += 1
+                    if self.computer_mode:
+                        # Computer mode must recover instead of terminating just
+                        # because no app/control is currently exposed to UIA.
+                        if idle == 1:
+                            self.set_status("Scanning the Windows desktop for usable controls…")
+                        if idle == 2:
+                            self._launch_desktop_app()
+                        time.sleep(2.0)
+                        continue
                     self.set_status("No safe actions found. Waiting for the programme…")
                     if idle >= 4:
                         break
