@@ -102,7 +102,7 @@ class NeuralPolicy:
             float(item.get("enabled", True)),
             min(total / 30.0, 1.0),
             float(bool(name) and "(unlabelled)" not in name),
-            float(kind in ("Edit", "ComboBox")),
+            float(kind in ("Edit", "ComboBox", "Spinner", "NativeEdit", "NativeComboBox")),
             float(kind in ("TabItem", "MenuItem", "Hyperlink")),
         ]
 
@@ -545,24 +545,30 @@ class Clickbot:
 
     def inspect_controls(self):
         found = []
+        seen = set()
         try:
+            # UI Automation is the preferred route because it also finds
+            # controls inside browsers and modern desktop applications.
             for element in self.target_window.descendants():
                 try:
                     info = element.element_info
                     if not info.visible or not info.enabled:
                         continue
                     kind = info.control_type or "Control"
-                    if kind not in INTERACTIVE_TYPES:
+                    if kind not in INTERACTIVE_TYPES and kind not in ("Spinner",):
                         continue
                     rect = element.rectangle()
                     if rect.width() < 5 or rect.height() < 5:
                         continue
-                    # Ignore non-client title-bar controls and anything named
-                    # like a window-management command.
-                    win_left, win_top, win_right, win_bottom = win32gui.GetWindowRect(self.target_hwnd)
-                    title_height = max(28, win32api.GetSystemMetrics(win32con.SM_CYCAPTION) + 8)
-                    if rect.top < win_top + title_height:
-                        continue
+
+                    # Do not discard Edit/ComboBox controls merely because
+                    # their top edge is close to the window's client-area top.
+                    if kind not in ("Edit", "ComboBox", "Spinner"):
+                        win_left, win_top, win_right, win_bottom = win32gui.GetWindowRect(self.target_hwnd)
+                        title_height = max(28, win32api.GetSystemMetrics(win32con.SM_CYCAPTION) + 8)
+                        if rect.top < win_top + title_height:
+                            continue
+
                     name = (info.name or "").strip() or f"{kind} (unlabelled)"
                     lowered = name.casefold()
                     blocked = any(word in lowered for word in BLOCKED_WORDS)
@@ -571,16 +577,63 @@ class Clickbot:
                         "close window", "system menu", "title bar"
                     )):
                         blocked = True
+
+                    key = (kind, rect.left, rect.top, rect.right, rect.bottom)
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     found.append({
-                        "element": element, "name": name, "type": kind,
-                        "rect": rect, "blocked": blocked, "enabled": info.enabled
+                        "element": element, "hwnd": None, "name": name,
+                        "type": kind, "rect": rect, "blocked": blocked,
+                        "enabled": info.enabled
                     })
                 except Exception:
                     continue
+        except Exception as exc:
+            self.set_status(f"UI Automation scan issue: {exc}")
+
+        # Fallback: some older Windows applications expose real EDIT controls
+        # as child HWNDs but omit them from the UI Automation tree.
+        try:
+            native_classes = {
+                "edit", "richedit", "richedit20a", "richedit20w",
+                "richedit50w", "richeditd2dpt", "combobox", "comboboxex32"
+            }
+
+            def collect_native(hwnd, _):
+                try:
+                    if not win32gui.IsWindowVisible(hwnd) or not win32gui.IsWindowEnabled(hwnd):
+                        return
+                    class_name = win32gui.GetClassName(hwnd)
+                    lowered_class = class_name.casefold()
+                    if lowered_class not in native_classes:
+                        return
+                    rect = win32gui.GetWindowRect(hwnd)
+                    if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
+                        return
+                    kind = "NativeComboBox" if "combo" in lowered_class else "NativeEdit"
+                    key = (kind, *rect)
+                    if key in seen:
+                        return
+                    seen.add(key)
+                    name = win32gui.GetWindowText(hwnd).strip()
+                    if not name:
+                        name = "Unlabelled text input" if kind == "NativeEdit" else "Unlabelled combo box"
+                    found.append({
+                        "element": None, "hwnd": hwnd, "name": name,
+                        "type": kind,
+                        "rect": ScreenRect(*rect), "blocked": False,
+                        "enabled": True
+                    })
+                except Exception:
+                    pass
+
+            win32gui.EnumChildWindows(self.target_hwnd, collect_native, None)
         except Exception:
             pass
 
-        # Fallback for custom-rendered interfaces which expose no UIA buttons.
+        # Custom-rendered interfaces may expose neither UIA controls nor
+        # native child HWNDs, so retain the visual-button fallback.
         if len(found) < 3:
             found.extend(self.inspect_visual_buttons())
         return found
@@ -721,6 +774,22 @@ class Clickbot:
     def activate(self, item):
         element = item["element"]
         kind = item["type"]
+        if kind in ("NativeEdit", "NativeComboBox"):
+            hwnd = item.get("hwnd")
+            if not hwnd or not win32gui.IsWindow(hwnd):
+                return "input unavailable"
+            win32gui.SetFocus(hwnd)
+            if kind == "NativeComboBox":
+                win32gui.SendMessage(hwnd, win32con.CB_SHOWDROPDOWN, 1, 0)
+                return "focused combo box"
+            if self.learn_texts_var.get():
+                current = win32gui.GetWindowText(hwnd)
+                if not current and not self._focused_field_is_password():
+                    suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                    if suggestion:
+                        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, suggestion)
+                        return "typed learned text"
+            return "focused input"
         if kind == "VisualButton":
             rect = item["rect"]
             x = (rect.left + rect.right) // 2
