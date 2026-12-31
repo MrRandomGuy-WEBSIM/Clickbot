@@ -204,30 +204,75 @@ class Clickbot:
 
         self.refresh_windows()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.schedule_window_refresh()
+
+    def schedule_window_refresh(self):
+        self.root.after(2500, self._automatic_window_refresh)
+
+    def _automatic_window_refresh(self):
+        self.refresh_windows()
+        if self.root.winfo_exists():
+            self.schedule_window_refresh()
 
     def set_status(self, message):
         self.root.after(0, self.status.set, message)
 
     def refresh_windows(self):
+        # Preserve the selected HWND, not merely its title (titles can repeat).
+        previous_hwnd = self.target_hwnd
+        if previous_hwnd is None:
+            old_index = self.target_choice.current()
+            if 0 <= old_index < len(self.windows):
+                previous_hwnd = self.windows[old_index][1]
+
         windows = []
+        own_hwnd = self.root.winfo_id()
+
         def collect(hwnd, _):
             try:
                 title = win32gui.GetWindowText(hwnd).strip()
-                if (win32gui.IsWindowVisible(hwnd) and title and
-                        title != APP_TITLE and hwnd != self.root.winfo_id()):
-                    windows.append((title, hwnd))
+                if not win32gui.IsWindowVisible(hwnd) or not title:
+                    return
+                if title == APP_TITLE or hwnd == own_hwnd:
+                    return
+                if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                    return
+                ex_style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+                if ex_style & win32con.WS_EX_TOOLWINDOW:
+                    return
+                windows.append((title, hwnd))
             except Exception:
                 pass
+
         win32gui.EnumWindows(collect, None)
-        windows.sort(key=lambda item: item[0].casefold())
+        windows.sort(key=lambda item: (item[0].casefold(), item[1]))
         self.windows = windows
-        self.target_choice["values"] = [f"{title}  [window {hwnd}]" for title, hwnd in windows]
-        if windows and self.target_choice.current() < 0:
+        self.target_choice["values"] = [
+            f"{title}  [window {hwnd}]" for title, hwnd in windows
+        ]
+
+        selected_index = next(
+            (i for i, (_, hwnd) in enumerate(windows) if hwnd == previous_hwnd),
+            -1
+        )
+        if selected_index >= 0:
+            self.target_choice.current(selected_index)
+            try:
+                self.target_window = Desktop(backend="uia").window(handle=previous_hwnd)
+            except Exception:
+                pass
+        elif previous_hwnd is not None:
+            self.target_choice.set("")
+            self.target_hwnd = None
+            self.target_window = None
+            self.target_label.config(text="Your previous target has closed. Choose another programme.")
+        elif windows:
             foreground = win32gui.GetForegroundWindow()
             index = next((i for i, item in enumerate(windows) if item[1] == foreground), 0)
             self.target_choice.current(index)
             self.select_target()
-        elif not windows:
+        else:
+            self.target_choice.set("")
             self.target_label.config(text="No other open programmes were found.")
 
     def select_target(self, _event=None):
