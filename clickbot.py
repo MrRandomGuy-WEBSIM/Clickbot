@@ -20,7 +20,7 @@ import win32con
 import win32gui
 from pywinauto import Desktop
 
-APP_TITLE = "Clickbot"
+APP_TITLE = "WaX"
 MODEL_PATH = Path.home() / ".clickbot" / "action_model.json"
 DEMO_PATH = Path.home() / ".clickbot" / "demonstrations.json"
 SAFE_WORDS = {
@@ -157,7 +157,7 @@ class VirtualCursor:
 class Clickbot:
     def __init__(self, root):
         self.root = root
-        self.root.title("Clickbot")
+        self.root.title("WaX")
         self.root.geometry("790x590")
         self.root.minsize(690, 500)
         self.root.configure(bg="#f3f4f6")
@@ -188,10 +188,8 @@ class Clickbot:
 
         header = tk.Frame(root, bg="#202938", padx=18, pady=14)
         header.pack(fill="x")
-        tk.Label(header, text="Clickbot", font=("Arial", 21, "bold"),
+        tk.Label(header, text="WaX", font=("Arial", 21, "bold"),
                  fg="white", bg="#202938").pack(anchor="w")
-        tk.Label(header, text="Autonomous neural Windows agent",
-                 font=("Arial", 10), fg="#d1d5db", bg="#202938").pack(anchor="w", pady=(3, 0))
 
         body = ttk.Frame(root, padding=14)
         body.pack(fill="both", expand=True)
@@ -212,16 +210,6 @@ class Clickbot:
         self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
         self.record_button.pack(side="left", padx=7)
 
-        recordings_row = ttk.Frame(body)
-        recordings_row.pack(fill="x", pady=(0, 5))
-        ttk.Label(recordings_row, text="Recording lists").pack(side="left")
-        self.recording_program_choice = ttk.Combobox(recordings_row, state="readonly", width=36)
-        self.recording_program_choice.pack(side="left", padx=(8, 6), fill="x", expand=True)
-        self.recording_program_choice.bind("<<ComboboxSelected>>", self.show_program_recordings)
-        self.recording_list = tk.Listbox(body, height=4, exportselection=False)
-        self.recording_list.pack(fill="x", pady=(0, 9))
-        self.recording_list.bind("<<ListboxSelect>>", self.show_recording_details)
-
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
         columns = ("control", "kind", "confidence", "state")
@@ -241,7 +229,6 @@ class Clickbot:
         ttk.Label(footer, textvariable=self.status, wraplength=740).pack(anchor="w")
         ttk.Label(footer, textvariable=self.progress).pack(anchor="w", pady=(4, 0))
 
-        self.refresh_recording_lists()
         self.refresh_windows()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.schedule_window_refresh()
@@ -360,40 +347,6 @@ class Clickbot:
         except OSError as exc:
             self.set_status(f"Could not save demonstrations: {exc}")
 
-    def refresh_recording_lists(self, select_key=None):
-        entries = []
-        for key, group in self.demonstrations.items():
-            entries.append((group.get("program_name", key), key, len(group.get("recordings", []))))
-        entries.sort(key=lambda item: item[0].casefold())
-        self._recording_program_entries = entries
-        self.recording_program_choice["values"] = [f"{name} ({count})" for name, _, count in entries]
-        index = next((i for i, item in enumerate(entries) if item[1] == select_key), 0 if entries else -1)
-        if index >= 0:
-            self.recording_program_choice.current(index)
-            self.show_program_recordings()
-        else:
-            self.recording_program_choice.set("")
-            self.recording_list.delete(0, tk.END)
-
-    def show_program_recordings(self, _event=None):
-        index = self.recording_program_choice.current()
-        self.recording_list.delete(0, tk.END)
-        if index < 0 or index >= len(getattr(self, "_recording_program_entries", [])):
-            return
-        _, key, _ = self._recording_program_entries[index]
-        for number, recording in enumerate(self.demonstrations[key].get("recordings", []), 1):
-            stamp = recording.get("recorded_at", "Unknown date")
-            count = len(recording.get("events", []))
-            self.recording_list.insert(tk.END, f"Recording {number} - {stamp} - {count} events")
-
-    def show_recording_details(self, _event=None):
-        selection = self.recording_list.curselection()
-        index = self.recording_program_choice.current()
-        if not selection or index < 0:
-            return
-        _, key, _ = self._recording_program_entries[index]
-        recording = self.demonstrations[key]["recordings"][selection[0]]
-        self.status.set(f"Saved demonstration: {len(recording.get('events', []))} events. Stored for this programme only.")
     def _is_target_foreground(self):
         try:
             foreground = win32gui.GetForegroundWindow()
@@ -462,7 +415,6 @@ class Clickbot:
                     "events": self.demo_events[:]
                 })
                 self.save_demonstrations()
-                self.refresh_recording_lists(select_key=program_key)
             count = len(self.demo_events)
             self.demo_events = []
             self.record_button.config(text="Record demonstration")
