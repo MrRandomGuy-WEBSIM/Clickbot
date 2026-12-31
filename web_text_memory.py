@@ -17,7 +17,8 @@ STOP_WORDS = {
 SENSITIVE_PATTERNS = (
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I),
     re.compile(r"\b(?:\d[ -]*?){13,19}\b"),
-    re.compile(r"\b(?:password|passcode|one[- ]time code|verification code)\s*[:=]", re.I),
+    re.compile(r"\b(?:password|passcode|one[- ]time code|verification code)\s*[:=]\s*[^.!?;,]{1,100}", re.I),
+    re.compile(r"\b(?:\+?\d[\d\s().-]{7,}\d)\b"),
 )
 
 
