@@ -20,7 +20,7 @@ import win32con
 import win32gui
 from pywinauto import Desktop
 
-APP_TITLE = "WaX"
+APP_TITLE = "Clickbot"
 MODEL_PATH = Path.home() / ".clickbot" / "action_model.json"
 DEMO_PATH = Path.home() / ".clickbot" / "demonstrations.json"
 SAFE_WORDS = {
@@ -157,7 +157,7 @@ class VirtualCursor:
 class Clickbot:
     def __init__(self, root):
         self.root = root
-        self.root.title("WaX")
+        self.root.title("Clickbot")
         self.root.geometry("790x590")
         self.root.minsize(690, 500)
         self.root.configure(bg="#f3f4f6")
@@ -188,7 +188,7 @@ class Clickbot:
 
         header = tk.Frame(root, bg="#202938", padx=18, pady=14)
         header.pack(fill="x")
-        tk.Label(header, text="WaX", font=("Arial", 21, "bold"),
+        tk.Label(header, text="Clickbot", font=("Arial", 21, "bold"),
                  fg="white", bg="#202938").pack(anchor="w")
 
         body = ttk.Frame(root, padding=14)
