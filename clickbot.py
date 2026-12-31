@@ -882,11 +882,6 @@ class Clickbot:
 
     def _click_desktop_program(self):
         """Choose a visible desktop icon through Windows accessibility controls."""
-        try:
-            for hwnd in win32gui.EnumWindows(lambda h, out: out.append(h), []) or []:
-                pass
-        except Exception:
-            pass
         for hwnd in (win32gui.FindWindow("Progman", None),):
             if not hwnd:
                 continue
@@ -1145,6 +1140,7 @@ class Clickbot:
                         return "virtual-cursor select"
                     if kind == "Edit":
                         element.set_focus()
+                        suggestion = ""
                         if self.learn_texts_var.get() and not self._focused_field_is_password():
                             try:
                                 current = element.get_value()
@@ -1175,6 +1171,7 @@ class Clickbot:
                             win32gui.SendMessage(control_hwnd, win32con.CB_SHOWDROPDOWN, 1, 0)
                             self.press_enter_on_input(hwnd=control_hwnd)
                             return "virtual-cursor combo-box"
+                        suggestion = ""
                         if self.learn_texts_var.get():
                             current = win32gui.GetWindowText(control_hwnd)
                             if not current and not self._focused_field_is_password():
@@ -1204,10 +1201,11 @@ class Clickbot:
                 win32gui.SendMessage(hwnd, win32con.CB_SHOWDROPDOWN, 1, 0)
                 self.press_enter_on_input(hwnd=hwnd)
                 return "pressed Enter in combo box"
+            suggestion = ""
             if self.learn_texts_var.get():
                 current = win32gui.GetWindowText(hwnd)
                 if not current and not self._focused_field_is_password():
-                    suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                    suggestion = self._compose_input_text(item)
                     if suggestion:
                         win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, suggestion)
             if suggestion and self._should_submit_input(item):
@@ -1255,6 +1253,7 @@ class Clickbot:
             return "keyboard"
         if kind == "Edit":
             element.set_focus()
+            suggestion = ""
             if self.learn_texts_var.get() and not self._focused_field_is_password():
                 try:
                     current = element.get_value()
