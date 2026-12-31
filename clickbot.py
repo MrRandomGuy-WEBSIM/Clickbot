@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import random
 import subprocess
 import threading
@@ -824,13 +825,184 @@ class Clickbot:
             self.set_status(f"Keyboard shortcut failed: {exc}")
             return False
 
-    def _launch_desktop_app(self):
-        """Open the Windows Start menu with the Windows key; never launch Explorer as a fallback."""
-        if self.press_global_shortcut("win"):
-            self.set_status("No usable controls found. Opening the Start menu with the Windows key…")
+    def _desktop_shortcuts(self):
+        """Find installed shortcut targets without assuming one launcher is always best."""
+        folders = [
+            Path.home() / "Desktop",
+            Path(os.environ.get("PUBLIC", r"C:\\Users\\Public")) / "Desktop",
+            Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+        ]
+        shortcuts = {}
+        boring = {"uninstall", "readme", "help", "website", "manual", "license"}
+        entertaining = {"paint", "photos", "media", "movie", "music", "game", "games",
+                        "camera", "browser", "edge", "chrome", "firefox", "notepad",
+                        "calculator", "word", "powerpoint", "explorer"}
+        for folder in folders:
+            try:
+                for path in folder.rglob("*.lnk"):
+                    if not path.is_file():
+                        continue
+                    label = path.stem.strip()
+                    if not label or label.casefold() in boring:
+                        continue
+                    words = set(label.casefold().replace("-", " ").split())
+                    score = 1.0 + 2.0 * len(words & entertaining)
+                    if words & boring:
+                        score -= 5.0
+                    shortcuts[str(path)] = (max(0.1, score), label)
+            except (OSError, PermissionError):
+                continue
+        ranked = sorted(shortcuts.items(), key=lambda pair: pair[1][0], reverse=True)
+        if not ranked:
+            return []
+        top_score = ranked[0][1][0]
+        top = [entry for entry in ranked if entry[1][0] >= top_score * 0.65]
+        return random.sample(top, min(5, len(top)))
+
+    def _paste_run_target(self, shortcut_path):
+        """Use the real Windows Run dialog, pasting a discovered shortcut path."""
+        try:
+            import win32clipboard
+            self.press_global_shortcut("win", "r")
+            time.sleep(0.8)
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardText('"' + shortcut_path + '"')
+            finally:
+                win32clipboard.CloseClipboard()
+            self.press_global_shortcut("ctrl", "v")
+            time.sleep(0.2)
+            self.press_global_shortcut("enter")
             return True
-        self.set_status("No usable controls found. Waiting for the desktop to expose controls…")
+        except Exception as exc:
+            self.set_status(f"Could not use the Run dialog: {exc}")
+            return False
+
+    def _click_desktop_program(self):
+        """Choose a visible desktop icon through Windows accessibility controls."""
+        try:
+            for hwnd in win32gui.EnumWindows(lambda h, out: out.append(h), []) or []:
+                pass
+        except Exception:
+            pass
+        for hwnd in (win32gui.FindWindow("Progman", None),):
+            if not hwnd:
+                continue
+            try:
+                window = Desktop(backend="uia").window(handle=hwnd)
+                candidates = []
+                for element in window.descendants():
+                    info = element.element_info
+                    if not info.visible or not info.enabled:
+                        continue
+                    if info.control_type not in ("ListItem", "DataItem", "Button"):
+                        continue
+                    label = (info.name or "").strip()
+                    if not label:
+                        continue
+                    rect = element.rectangle()
+                    if rect.width() < 12 or rect.height() < 12:
+                        continue
+                    score = 1.0 + sum(word in label.casefold()
+                                     for word in ("paint", "photos", "browser", "game",
+                                                  "movie", "music", "notepad", "calculator"))
+                    candidates.append((score, element, label, rect))
+                if candidates:
+                    high = max(x[0] for x in candidates)
+                    pool = [x for x in candidates if x[0] >= high]
+                    _, element, label, rect = random.choice(pool)
+                    self.cursor.move((rect.left + rect.right) // 2,
+                                     (rect.top + rect.bottom) // 2)
+                    element.invoke()
+                    self.set_status(f'Clickbot opened desktop shortcut "{label}".')
+                    return True
+            except Exception:
+                continue
         return False
+
+    def _click_taskbar_start(self):
+        """Use the actual taskbar Start control when Windows exposes it."""
+        hwnd = win32gui.FindWindow("Shell_TrayWnd", None)
+        if not hwnd:
+            return False
+        try:
+            window = Desktop(backend="uia").window(handle=hwnd)
+            buttons = []
+            for element in window.descendants():
+                info = element.element_info
+                label = (info.name or "").casefold()
+                if info.visible and info.enabled and info.control_type in ("Button", "MenuItem") and (
+                    "start" in label or "windows" in label
+                ):
+                    buttons.append(element)
+            if buttons:
+                random.choice(buttons).invoke()
+                self.set_status("Clickbot clicked the taskbar Start button.")
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _launch_desktop_app(self):
+        """Randomly choose a real Windows launch route instead of always opening Start."""
+        routes = ["desktop", "taskbar", "windows", "run"]
+        random.shuffle(routes)
+        shortcuts = self._desktop_shortcuts()
+        for route in routes:
+            if not self.running:
+                return False
+            if route == "desktop" and self._click_desktop_program():
+                return True
+            if route == "taskbar" and self._click_taskbar_start():
+                return True
+            if route == "windows" and self.press_global_shortcut("win"):
+                self.set_status("Clickbot opened Start using the Windows key.")
+                return True
+            if route == "run" and shortcuts:
+                chosen = random.choice(shortcuts)
+                if self._paste_run_target(chosen[0]):
+                    self.set_status(f'Clickbot launched "{chosen[1][1]}" using Win+R.')
+                    return True
+        self.set_status("No launch route was available. Scanning the desktop again…")
+        return False
+
+    def _compose_input_text(self, item):
+        """Compose a fresh, field-aware input; never recycle unrelated page text."""
+        label = (item.get("name") or "").casefold()
+        title = ""
+        try:
+            title = win32gui.GetWindowText(self.target_hwnd).casefold()
+        except Exception:
+            pass
+        context = label + " " + title
+        if any(word in context for word in ("password", "passcode", "verification", "one-time code")):
+            return ""
+        if any(word in context for word in ("email", "e-mail", "username", "user name", "account")):
+            return ""
+        if any(word in context for word in ("url", "web address", "address bar")):
+            return random.choice(["https://www.wikipedia.org", "https://www.nasa.gov",
+                                  "https://www.bbc.co.uk"])
+        if any(word in context for word in ("search", "query", "find", "look up")):
+            topics = [
+                "interesting facts about space exploration",
+                "how animation is made",
+                "the history of computer games",
+                "surprising facts about the natural world",
+                "how old operating systems worked",
+                "interesting science discoveries",
+            ]
+            return random.choice(topics)
+        if any(word in context for word in ("message", "comment", "chat", "say something")):
+            return random.choice([
+                "What is something interesting to explore today?",
+                "I wonder how this works.",
+                "Tell me something surprising about this topic.",
+            ])
+        if any(word in context for word in ("name", "title")):
+            return random.choice(["A curious project", "Something interesting", "New idea"])
+        return ""
 
     def inspect_computer_controls(self):
         """Inspect the desktop and open application windows without a chosen target."""
@@ -975,7 +1147,7 @@ class Clickbot:
                             except Exception:
                                 current = ""
                             if not current:
-                                suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                                suggestion = self._compose_input_text(item)
                                 if suggestion:
                                     element.set_edit_text(suggestion)
                         self.press_enter_on_input(element=element)
