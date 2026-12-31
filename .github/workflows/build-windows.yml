@@ -30,6 +30,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name Clickbot
           --collect-all pywinauto
+          --collect-all pynput
           --collect-all cv2
           --collect-all PIL
           --hidden-import win32timezone
