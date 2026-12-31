@@ -41,9 +41,9 @@ const
 
 function FindExistingUninstaller(var Uninstaller: String): Boolean;
 begin
-  Result := RegQueryStringValue(HKLM, UninstallKey, 'UninstallString', Uninstaller);
+  Result := RegQueryStringValue(HKLM64, UninstallKey, 'UninstallString', Uninstaller);
   if not Result then
-    Result := RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', Uninstaller);
+    Result := RegQueryStringValue(HKCU64, UninstallKey, 'UninstallString', Uninstaller);
 end;
 
 function RemoveExistingInstallation(const Uninstaller: String): Boolean;
