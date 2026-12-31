@@ -167,6 +167,8 @@ class Clickbot:
         self.target_hwnd = None
         self.target_window = None
         self.running = False
+        self.computer_mode = False
+        self.computer_stop_listener = None
         self.busy = False
         self.policy = NeuralPolicy()
         self.text_memory = WebTextMemory()
@@ -208,6 +210,8 @@ class Clickbot:
         actions.pack(fill="x", pady=(0, 10))
         self.start_button = ttk.Button(actions, text="Start autonomous mode", command=self.start)
         self.start_button.pack(side="left")
+        self.computer_button = ttk.Button(actions, text="Use my computer", command=self.start_computer)
+        self.computer_button.pack(side="left", padx=7)
         self.stop_button = ttk.Button(actions, text="Stop", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", padx=7)
         ttk.Button(actions, text="Scan now", command=self.scan).pack(side="left")
@@ -761,9 +765,67 @@ class Clickbot:
             pass
         return controls, visual_hash
 
+    def start_computer(self):
+        """Start the agent across visible desktop applications; Esc stops it."""
+        if self.running:
+            return
+        self.computer_mode = True
+        self.running = True
+        self.start_button.config(state="disabled")
+        self.computer_button.config(state="disabled")
+        self.stop_button.config(state="normal")
+        self.status.set("Clickbot is using your computer. Press Esc at any time to stop.")
+        self.computer_stop_listener = keyboard.Listener(
+            on_press=self._computer_key_pressed
+        )
+        self.computer_stop_listener.start()
+        threading.Thread(target=self.agent_loop, daemon=True).start()
+
+    def _computer_key_pressed(self, key):
+        if key == keyboard.Key.esc and self.computer_mode:
+            self.root.after(0, self.stop)
+            return False
+
+    def inspect_computer_controls(self):
+        """Collect controls from visible application windows, not Clickbot itself."""
+        original_hwnd, original_window = self.target_hwnd, self.target_window
+        combined = []
+        own_hwnd = self.root.winfo_id()
+        try:
+            candidates = []
+            def collect(hwnd, _):
+                try:
+                    if (hwnd == own_hwnd or not win32gui.IsWindowVisible(hwnd)
+                            or not win32gui.GetWindowText(hwnd).strip()
+                            or win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
+                        return
+                    if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOOLWINDOW:
+                        return
+                    candidates.append(hwnd)
+                except Exception:
+                    pass
+            win32gui.EnumWindows(collect, None)
+            for hwnd in candidates:
+                if not self.running:
+                    break
+                try:
+                    self.target_hwnd = hwnd
+                    self.target_window = Desktop(backend="uia").window(handle=hwnd)
+                    controls = self.inspect_controls()
+                    for item in controls:
+                        item["_target_hwnd"] = hwnd
+                        item["_target_window"] = self.target_window
+                        combined.append(item)
+                except Exception:
+                    continue
+        finally:
+            self.target_hwnd, self.target_window = original_hwnd, original_window
+        return combined
+
     def start(self):
         if self.running:
             return
+        self.computer_mode = False
         if not self.target_window:
             self.status.set("Choose a target programme first.")
             return
@@ -775,8 +837,16 @@ class Clickbot:
 
     def stop(self):
         self.running = False
+        self.computer_mode = False
+        if self.computer_stop_listener:
+            try:
+                self.computer_stop_listener.stop()
+            except Exception:
+                pass
+            self.computer_stop_listener = None
         self.cursor.hide()
         self.start_button.config(state="normal")
+        self.computer_button.config(state="normal")
         self.stop_button.config(state="disabled")
         self.status.set("Autonomous mode stopped.")
 
@@ -910,12 +980,15 @@ class Clickbot:
         idle = 0
         while self.running:
             try:
-                if not win32gui.IsWindow(self.target_hwnd):
-                    self.set_status("Target programme closed. Stopping.")
-                    break
-                if self.learn_texts_var.get() and time.monotonic() - self.last_page_learned > 15:
-                    self.learn_current_program_text(automatic=True)
-                self.controls = self.inspect_controls()
+                if self.computer_mode:
+                    self.controls = self.inspect_computer_controls()
+                else:
+                    if not win32gui.IsWindow(self.target_hwnd):
+                        self.set_status("Target programme closed. Stopping.")
+                        break
+                    if self.learn_texts_var.get() and time.monotonic() - self.last_page_learned > 15:
+                        self.learn_current_program_text(automatic=True)
+                    self.controls = self.inspect_controls()
                 ranked = self.rank_controls()
                 self.root.after(0, self.populate)
                 if not ranked:
@@ -931,6 +1004,9 @@ class Clickbot:
                 weights = [max(0.05, score) ** 2 for score, _, _ in pool]
                 chosen_index = random.choices(range(len(pool)), weights=weights, k=1)[0]
                 score, item, features = pool[chosen_index]
+                if self.computer_mode:
+                    self.target_hwnd = item.get("_target_hwnd")
+                    self.target_window = item.get("_target_window")
                 before = self.signature()
                 try:
                     self.target_window.set_focus()
@@ -973,6 +1049,10 @@ class Clickbot:
 
     def close(self):
         self.running = False
+        self.computer_mode = False
+        if self.computer_stop_listener:
+            self.computer_stop_listener.stop()
+            self.computer_stop_listener = None
         if self.recording:
             self.toggle_recording()
         self.cursor.hide()
