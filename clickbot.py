@@ -151,6 +151,14 @@ class VirtualCursor:
         self.window.geometry(f"+{int(x)}+{int(y)}")
         self.window.deiconify()
         self.window.lift()
+        self.window.update_idletasks()
+        try:
+            win32gui.SetWindowPos(
+                self.hwnd, win32con.HWND_TOPMOST, int(x), int(y), 24, 32,
+                win32con.SWP_NOACTIVATE | win32con.SWP_SHOWWINDOW
+            )
+        except Exception:
+            pass
 
     def hide(self):
         self.window.withdraw()
@@ -775,7 +783,7 @@ class Clickbot:
         self.start_button.config(state="disabled")
         self.computer_button.config(state="disabled")
         self.stop_button.config(state="normal")
-        self.status.set("Clickbot is exploring the Windows desktop. It will open File Explorer if no usable app is found. Press Esc to stop.")
+        self.status.set("Clickbot is exploring the Windows desktop. It can use Windows keyboard shortcuts. Press Esc to stop.")
         self.computer_stop_listener = keyboard.Listener(
             on_press=self._computer_key_pressed
         )
@@ -787,15 +795,42 @@ class Clickbot:
             self.root.after(0, self.stop)
             return False
 
-    def _launch_desktop_app(self):
-        """Open File Explorer as a safe starting point when the desktop is idle."""
-        try:
-            subprocess.Popen(["explorer.exe"], close_fds=True)
-            self.set_status("No usable desktop controls found. Opening File Explorer…")
-            return True
-        except (OSError, subprocess.SubprocessError) as exc:
-            self.set_status(f"Could not open File Explorer: {exc}")
+    def press_global_shortcut(self, *keys):
+        """Send a real system-wide Windows shortcut, independently of the selected app."""
+        key_map = {
+            "win": win32con.VK_LWIN,
+            "ctrl": win32con.VK_CONTROL,
+            "alt": win32con.VK_MENU,
+            "shift": win32con.VK_SHIFT,
+            "enter": win32con.VK_RETURN,
+            "esc": win32con.VK_ESCAPE,
+            "r": ord("R"),
+            "e": ord("E"),
+            "d": ord("D"),
+            "tab": win32con.VK_TAB,
+        }
+        codes = [key_map[k.casefold()] for k in keys if k.casefold() in key_map]
+        if len(codes) != len(keys) or not codes:
             return False
+        try:
+            for code in codes:
+                win32api.keybd_event(code, 0, 0, 0)
+                time.sleep(0.045)
+            for code in reversed(codes):
+                win32api.keybd_event(code, 0, win32con.KEYEVENTF_KEYUP, 0)
+                time.sleep(0.025)
+            return True
+        except Exception as exc:
+            self.set_status(f"Keyboard shortcut failed: {exc}")
+            return False
+
+    def _launch_desktop_app(self):
+        """Open the Windows Start menu with the Windows key; never launch Explorer as a fallback."""
+        if self.press_global_shortcut("win"):
+            self.set_status("No usable controls found. Opening the Start menu with the Windows key…")
+            return True
+        self.set_status("No usable controls found. Waiting for the desktop to expose controls…")
+        return False
 
     def inspect_computer_controls(self):
         """Inspect the desktop and open application windows without a chosen target."""
