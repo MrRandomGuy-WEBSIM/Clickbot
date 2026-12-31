@@ -968,6 +968,10 @@ class Clickbot:
         self.set_status("No launch route was available. Scanning the desktop again…")
         return False
 
+    def _should_submit_input(self, item):
+        label = (item.get("name") or "").casefold()
+        return any(word in label for word in ("search", "query", "url", "web address", "address bar"))
+
     def _compose_input_text(self, item):
         """Compose a fresh, field-aware input; never recycle unrelated page text."""
         label = (item.get("name") or "").casefold()
@@ -1150,7 +1154,8 @@ class Clickbot:
                                 suggestion = self._compose_input_text(item)
                                 if suggestion:
                                     element.set_edit_text(suggestion)
-                        self.press_enter_on_input(element=element)
+                        if suggestion and self._should_submit_input(item):
+                            self.press_enter_on_input(element=element)
                         return "virtual-cursor input"
                     if kind == "ComboBox":
                         element.set_focus()
@@ -1173,10 +1178,11 @@ class Clickbot:
                         if self.learn_texts_var.get():
                             current = win32gui.GetWindowText(control_hwnd)
                             if not current and not self._focused_field_is_password():
-                                suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                                suggestion = self._compose_input_text(item)
                                 if suggestion:
                                     win32gui.SendMessage(control_hwnd, win32con.WM_SETTEXT, 0, suggestion)
-                        self.press_enter_on_input(hwnd=control_hwnd)
+                        if suggestion and self._should_submit_input(item):
+                            self.press_enter_on_input(hwnd=control_hwnd)
                         return "virtual-cursor input"
                     except Exception:
                         pass
@@ -1204,8 +1210,9 @@ class Clickbot:
                     suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
                     if suggestion:
                         win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, suggestion)
-            self.press_enter_on_input(hwnd=hwnd)
-            return "pressed Enter in input"
+            if suggestion and self._should_submit_input(item):
+                self.press_enter_on_input(hwnd=hwnd)
+            return "filled input"
         if kind == "VisualButton":
             rect = item["rect"]
             x = (rect.left + rect.right) // 2
@@ -1257,8 +1264,9 @@ class Clickbot:
                     suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
                     if suggestion:
                         element.set_edit_text(suggestion)
-            self.press_enter_on_input(element=element)
-            return "pressed Enter in input"
+            if suggestion and self._should_submit_input(item):
+                self.press_enter_on_input(element=element)
+            return "filled input"
         element.set_focus()
         self.post_key(win32con.VK_RETURN)
         return "keyboard"
