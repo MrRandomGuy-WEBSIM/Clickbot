@@ -241,6 +241,7 @@ class Clickbot:
         ttk.Label(footer, textvariable=self.status, wraplength=740).pack(anchor="w")
         ttk.Label(footer, textvariable=self.progress).pack(anchor="w", pady=(4, 0))
 
+        self.refresh_recording_lists()
         self.refresh_windows()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.schedule_window_refresh()
@@ -452,12 +453,16 @@ class Clickbot:
                         self.policy.learn(self.policy.features(item, len(event["controls_before"])), 1.0)
                         break
             if self.demo_events:
-                self.demonstrations.append({
+                program_key, program_name = self._program_identity(self.target_hwnd)
+                group = self.demonstrations.setdefault(program_key, {"program_name": program_name, "recordings": []})
+                group["program_name"] = program_name
+                group.setdefault("recordings", []).append({
                     "window_title": win32gui.GetWindowText(self.target_hwnd) if self.target_hwnd else "",
                     "recorded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "events": self.demo_events[:]
                 })
                 self.save_demonstrations()
+                self.refresh_recording_lists(select_key=program_key)
             count = len(self.demo_events)
             self.demo_events = []
             self.record_button.config(text="Record demonstration")
