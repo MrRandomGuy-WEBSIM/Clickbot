@@ -918,7 +918,7 @@ class Clickbot:
         return False
 
     def _click_taskbar_start(self):
-        """Use the actual taskbar Start control when Windows exposes it."""
+        """Click the taskbar's Start button when Windows exposes it."""
         hwnd = win32gui.FindWindow("Shell_TrayWnd", None)
         if not hwnd:
             return False
@@ -928,9 +928,7 @@ class Clickbot:
             for element in window.descendants():
                 info = element.element_info
                 label = (info.name or "").casefold()
-                if info.visible and info.enabled and info.control_type in ("Button", "MenuItem") and (
-                    "start" in label or "windows" in label
-                ):
+                if info.visible and info.enabled and info.control_type in ("Button", "MenuItem") and "start" in label:
                     buttons.append(element)
             if buttons:
                 random.choice(buttons).invoke()
@@ -940,9 +938,30 @@ class Clickbot:
             pass
         return False
 
+    def _click_windows_icon(self):
+        """Click an accessibility-exposed Windows logo control on the taskbar."""
+        hwnd = win32gui.FindWindow("Shell_TrayWnd", None)
+        if not hwnd:
+            return False
+        try:
+            window = Desktop(backend="uia").window(handle=hwnd)
+            icons = []
+            for element in window.descendants():
+                info = element.element_info
+                label = (info.name or "").casefold()
+                if info.visible and info.enabled and info.control_type in ("Button", "MenuItem") and "windows" in label:
+                    icons.append(element)
+            if icons:
+                random.choice(icons).invoke()
+                self.set_status("Clickbot clicked the Windows icon.")
+                return True
+        except Exception:
+            pass
+        return False
+
     def _launch_desktop_app(self):
         """Randomly choose a real Windows launch route instead of always opening Start."""
-        routes = ["desktop", "taskbar", "windows", "run"]
+        routes = ["desktop", "start", "windows_icon", "run"]
         random.shuffle(routes)
         shortcuts = self._desktop_shortcuts()
         for route in routes:
@@ -950,10 +969,9 @@ class Clickbot:
                 return False
             if route == "desktop" and self._click_desktop_program():
                 return True
-            if route == "taskbar" and self._click_taskbar_start():
+            if route == "start" and self._click_taskbar_start():
                 return True
-            if route == "windows" and self.press_global_shortcut("win"):
-                self.set_status("Clickbot opened Start using the Windows key.")
+            if route == "windows_icon" and self._click_windows_icon():
                 return True
             if route == "run" and shortcuts:
                 chosen = random.choice(shortcuts)
@@ -1141,7 +1159,7 @@ class Clickbot:
                     if kind == "Edit":
                         element.set_focus()
                         suggestion = ""
-                        if self.learn_texts_var.get() and not self._focused_field_is_password():
+                        if not self._focused_field_is_password():
                             try:
                                 current = element.get_value()
                             except Exception:
@@ -1172,7 +1190,7 @@ class Clickbot:
                             self.press_enter_on_input(hwnd=control_hwnd)
                             return "virtual-cursor combo-box"
                         suggestion = ""
-                        if self.learn_texts_var.get():
+                        if not self._focused_field_is_password():
                             current = win32gui.GetWindowText(control_hwnd)
                             if not current and not self._focused_field_is_password():
                                 suggestion = self._compose_input_text(item)
@@ -1202,7 +1220,7 @@ class Clickbot:
                 self.press_enter_on_input(hwnd=hwnd)
                 return "pressed Enter in combo box"
             suggestion = ""
-            if self.learn_texts_var.get():
+            if not self._focused_field_is_password():
                 current = win32gui.GetWindowText(hwnd)
                 if not current and not self._focused_field_is_password():
                     suggestion = self._compose_input_text(item)
