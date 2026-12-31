@@ -852,6 +852,26 @@ class Clickbot:
         self.status.set("Autonomous mode stopped.")
 
     def activate(self, item):
+        # Computer mode must generate real OS input. UI Automation invoke() and
+        # PostMessage() only address a selected application and do not move or
+        # click the user's actual desktop cursor.
+        if self.computer_mode:
+            hwnd = item.get("_target_hwnd") or self.target_hwnd
+            if not hwnd or not win32gui.IsWindow(hwnd):
+                return "window unavailable"
+            x = (item["rect"].left + item["rect"].right) // 2
+            y = (item["rect"].top + item["rect"].bottom) // 2
+            try:
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                win32gui.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            win32api.SetCursorPos((int(x), int(y)))
+            time.sleep(0.12)
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(0.06)
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            return "real desktop click"
         element = item["element"]
         kind = item["type"]
         if kind in ("NativeEdit", "NativeComboBox"):
@@ -950,10 +970,36 @@ class Clickbot:
         a, b = source["rect"], target["rect"]
         sx, sy = (a.left + a.right) // 2, (a.top + a.bottom) // 2
         tx, ty = (b.left + b.right) // 2, (b.top + b.bottom) // 2
+        if self.computer_mode:
+            # Send a genuine mouse drag through the Windows input stream.
+            try:
+                hwnd = self.target_hwnd
+                if hwnd and win32gui.IsWindow(hwnd):
+                    win32gui.SetForegroundWindow(hwnd)
+                win32api.SetCursorPos((int(sx), int(sy)))
+                time.sleep(0.18)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                steps = 12
+                for step in range(1, steps + 1):
+                    x = sx + (tx - sx) * step // steps
+                    y = sy + (ty - sy) * step // steps
+                    win32api.SetCursorPos((int(x), int(y)))
+                    time.sleep(0.025)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                self.set_status(f'Desktop drag: "{source["name"]}" to "{target["name"]}".')
+                return True
+            except Exception:
+                try:
+                    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                except Exception:
+                    pass
+                return False
+            finally:
+                self.cursor.hide()
+
         self.cursor.move(sx, sy)
         time.sleep(0.25)
         self.cursor.move(tx, ty)
-        # Deliver mouse messages directly to the selected target window.
         try:
             for x, y, msg in [
                 (sx, sy, win32con.WM_LBUTTONDOWN),
@@ -1010,7 +1056,10 @@ class Clickbot:
                     self.target_window = item.get("_target_window")
                 before = self.signature()
                 try:
-                    self.target_window.set_focus()
+                    if self.computer_mode:
+                        win32gui.SetForegroundWindow(self.target_hwnd)
+                    else:
+                        self.target_window.set_focus()
                     self.cursor.move((item["rect"].left + item["rect"].right) // 2,
                                      (item["rect"].top + item["rect"].bottom) // 2)
                     action = self.activate(item)
