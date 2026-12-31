@@ -1,7 +1,7 @@
-#define MyAppName "WaX"
+#define MyAppName "Clickbot"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "WaX"
-#define MyAppExeName "WaX.exe"
+#define MyAppPublisher "Clickbot"
+#define MyAppExeName "Clickbot.exe"
 #define MyAppId "{{8C9F1D72-6A44-4A83-9B19-3A6A8D42F5C1}}"
 
 [Setup]
@@ -13,7 +13,7 @@ DefaultDirName={autopf}\WaX
 DefaultGroupName=WaX
 DisableProgramGroupPage=yes
 OutputDir=dist
-OutputBaseFilename=WaX-Setup
+OutputBaseFilename=Clickbot-Setup
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -33,7 +33,7 @@ Name: "{autodesktop}\WaX"; Filename: "{app}\WaX.exe"; Tasks: desktopicon
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Run]
-Filename: "{app}\WaX.exe"; Description: "Launch WaX"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\WaX.exe"; Description: "Launch Clickbot"; Flags: postinstall nowait skipifsilent
 
 [Code]
 const
@@ -66,16 +66,16 @@ begin
   if FindExistingUninstaller(Uninstaller) then
   begin
     Choice := MsgBox(
-      'WaX is already installed.' + #13#10 + #13#10 +
-      'Yes: uninstall the existing files and reinstall WaX cleanly.' + #13#10 +
-      'No: uninstall WaX and exit Setup.' + #13#10 +
+      'Clickbot is already installed.' + #13#10 + #13#10 +
+      'Yes: uninstall the existing files and reinstall Clickbot cleanly.' + #13#10 +
+      'No: uninstall Clickbot and exit Setup.' + #13#10 +
       'Cancel: leave the current installation unchanged.',
       mbConfirmation, MB_YESNOCANCEL);
     if Choice = IDCANCEL then
       Result := False
     else if not RemoveExistingInstallation(Uninstaller) then
     begin
-      MsgBox('The existing WaX installation could not be removed. Setup will stop.',
+      MsgBox('The existing Clickbot installation could not be removed. Setup will stop.',
         mbError, MB_OK);
       Result := False;
     end
