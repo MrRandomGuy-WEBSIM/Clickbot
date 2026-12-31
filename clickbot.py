@@ -851,27 +851,109 @@ class Clickbot:
         self.stop_button.config(state="disabled")
         self.status.set("Autonomous mode stopped.")
 
+    def _post_virtual_mouse(self, hwnd, x, y, message, flags=0):
+        """Send a mouse message to a window without moving the OS cursor."""
+        if not hwnd or not win32gui.IsWindow(hwnd):
+            return False
+        child = win32gui.WindowFromPoint((int(x), int(y)))
+        try:
+            if not child or win32gui.GetAncestor(child, win32con.GA_ROOT) != hwnd:
+                child = hwnd
+            point = win32gui.ScreenToClient(child, (int(x), int(y)))
+            packed = win32api.MAKELONG(point[0], point[1])
+            win32gui.PostMessage(child, message, flags, packed)
+            return True
+        except Exception:
+            point = win32gui.ScreenToClient(hwnd, (int(x), int(y)))
+            packed = win32api.MAKELONG(point[0], point[1])
+            win32gui.PostMessage(hwnd, message, flags, packed)
+            return True
+
     def activate(self, item):
-        # Computer mode must generate real OS input. UI Automation invoke() and
-        # PostMessage() only address a selected application and do not move or
-        # click the user's actual desktop cursor.
         if self.computer_mode:
             hwnd = item.get("_target_hwnd") or self.target_hwnd
             if not hwnd or not win32gui.IsWindow(hwnd):
                 return "window unavailable"
-            x = (item["rect"].left + item["rect"].right) // 2
-            y = (item["rect"].top + item["rect"].bottom) // 2
+            self.target_hwnd = hwnd
+            self.target_window = item.get("_target_window") or self.target_window
+            rect = item["rect"]
+            x = (rect.left + rect.right) // 2
+            y = (rect.top + rect.bottom) // 2
             try:
                 win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
-            win32api.SetCursorPos((int(x), int(y)))
-            time.sleep(0.12)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            time.sleep(0.06)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-            return "real desktop click"
+
+            kind = item["type"]
+            element = item.get("element")
+            # Prefer accessibility actions where available. They operate on the
+            # target control directly and never reposition the physical cursor.
+            if element is not None:
+                try:
+                    if kind in ("Button", "Hyperlink", "MenuItem", "TabItem", "SplitButton"):
+                        element.invoke()
+                        return "virtual-cursor invoke"
+                    if kind in ("CheckBox", "RadioButton"):
+                        try:
+                            element.toggle()
+                        except Exception:
+                            element.select()
+                        return "virtual-cursor toggle"
+                    if kind in ("ListItem", "TreeItem", "DataItem"):
+                        try:
+                            element.select()
+                        except Exception:
+                            element.invoke()
+                        return "virtual-cursor select"
+                    if kind == "Edit":
+                        element.set_focus()
+                        if self.learn_texts_var.get() and not self._focused_field_is_password():
+                            try:
+                                current = element.get_value()
+                            except Exception:
+                                current = ""
+                            if not current:
+                                suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                                if suggestion:
+                                    element.set_edit_text(suggestion)
+                        self.press_enter_on_input(element=element)
+                        return "virtual-cursor input"
+                    if kind == "ComboBox":
+                        element.set_focus()
+                        self.press_enter_on_input(element=element)
+                        return "virtual-cursor combo-box"
+                except Exception:
+                    # Some custom controls expose incomplete UI Automation
+                    # patterns; fall back to window messages below.
+                    pass
+
+            if kind in ("NativeEdit", "NativeComboBox"):
+                control_hwnd = item.get("hwnd")
+                if control_hwnd and win32gui.IsWindow(control_hwnd):
+                    try:
+                        win32gui.SetFocus(control_hwnd)
+                        if kind == "NativeComboBox":
+                            win32gui.SendMessage(control_hwnd, win32con.CB_SHOWDROPDOWN, 1, 0)
+                            self.press_enter_on_input(hwnd=control_hwnd)
+                            return "virtual-cursor combo-box"
+                        if self.learn_texts_var.get():
+                            current = win32gui.GetWindowText(control_hwnd)
+                            if not current and not self._focused_field_is_password():
+                                suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                                if suggestion:
+                                    win32gui.SendMessage(control_hwnd, win32con.WM_SETTEXT, 0, suggestion)
+                        self.press_enter_on_input(hwnd=control_hwnd)
+                        return "virtual-cursor input"
+                    except Exception:
+                        pass
+
+            self._post_virtual_mouse(hwnd, x, y, win32con.WM_MOUSEMOVE)
+            self._post_virtual_mouse(hwnd, x, y, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON)
+            time.sleep(0.04)
+            self._post_virtual_mouse(hwnd, x, y, win32con.WM_LBUTTONUP)
+            return "virtual-cursor click"
+
         element = item["element"]
         kind = item["type"]
         if kind in ("NativeEdit", "NativeComboBox"):
@@ -971,26 +1053,30 @@ class Clickbot:
         sx, sy = (a.left + a.right) // 2, (a.top + a.bottom) // 2
         tx, ty = (b.left + b.right) // 2, (b.top + b.bottom) // 2
         if self.computer_mode:
-            # Send a genuine mouse drag through the Windows input stream.
+            hwnd = source.get("_target_hwnd") or self.target_hwnd
             try:
-                hwnd = self.target_hwnd
-                if hwnd and win32gui.IsWindow(hwnd):
+                if not hwnd or not win32gui.IsWindow(hwnd):
+                    return False
+                try:
                     win32gui.SetForegroundWindow(hwnd)
-                win32api.SetCursorPos((int(sx), int(sy)))
-                time.sleep(0.18)
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                except Exception:
+                    pass
+                self.cursor.move(sx, sy)
+                self._post_virtual_mouse(hwnd, sx, sy, win32con.WM_MOUSEMOVE)
+                self._post_virtual_mouse(hwnd, sx, sy, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON)
                 steps = 12
                 for step in range(1, steps + 1):
                     x = sx + (tx - sx) * step // steps
                     y = sy + (ty - sy) * step // steps
-                    win32api.SetCursorPos((int(x), int(y)))
+                    self.cursor.move(x, y)
+                    self._post_virtual_mouse(hwnd, x, y, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON)
                     time.sleep(0.025)
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-                self.set_status(f'Desktop drag: "{source["name"]}" to "{target["name"]}".')
+                self._post_virtual_mouse(hwnd, tx, ty, win32con.WM_LBUTTONUP)
+                self.set_status(f'Virtual-cursor drag: "{source["name"]}" to "{target["name"]}".')
                 return True
             except Exception:
                 try:
-                    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                    self._post_virtual_mouse(hwnd, tx, ty, win32con.WM_LBUTTONUP)
                 except Exception:
                     pass
                 return False
