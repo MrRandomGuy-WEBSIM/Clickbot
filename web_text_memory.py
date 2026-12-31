@@ -94,7 +94,7 @@ class WebTextMemory:
         candidates = []
         for page in self.pages:
             text = page.get("text", "")
-            sentences = re.split(r"(?<=[.!?])\\s+|[\\n;]+", text)
+            sentences = re.split(r"(?<=[.!?])\s+|[\n;]+", text)
             for sentence in sentences:
                 sentence = sentence.strip(" \t-:•")
                 if len(sentence) < 20 or len(sentence) > 240:
