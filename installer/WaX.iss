@@ -2,7 +2,7 @@
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "WaX"
 #define MyAppExeName "WaX.exe"
-#define MyAppId "{{8C9F1D72-6A44-4A83-9B19-3A6A8D42F5C1}"
+#define MyAppId "{{8C9F1D72-6A44-4A83-9B19-3A6A8D42F5C1}}"
 
 [Setup]
 AppId={#MyAppId}
