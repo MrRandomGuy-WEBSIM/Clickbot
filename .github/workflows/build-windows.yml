@@ -1,4 +1,4 @@
-name: Build Clickbot for Windows
+name: Build WaX for Windows
 
 on:
   push:
@@ -40,11 +40,13 @@ jobs:
         run: choco install innosetup --yes --no-progress
 
       - name: Build WaX installer
-        run: '& "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" installer/WaX.iss'
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/WaX.iss'
 
       - name: Upload WaX installer and application
         uses: actions/upload-artifact@v4
         with:
           name: WaX-Windows
-          path: dist/Clickbot.exe
+          path: |
+            dist/WaX-Setup.exe
+            dist/WaX.exe
           if-no-files-found: error
