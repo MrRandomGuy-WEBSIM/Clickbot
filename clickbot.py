@@ -1080,8 +1080,6 @@ class Clickbot:
                 except Exception:
                     pass
                 return False
-            finally:
-                self.cursor.hide()
 
         self.cursor.move(sx, sy)
         time.sleep(0.25)
