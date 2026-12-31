@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from pynput import keyboard, mouse
+import psutil
 
 import cv2
 import numpy as np
@@ -211,6 +212,16 @@ class Clickbot:
         self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
         self.record_button.pack(side="left", padx=7)
 
+        recordings_row = ttk.Frame(body)
+        recordings_row.pack(fill="x", pady=(0, 5))
+        ttk.Label(recordings_row, text="Recording lists").pack(side="left")
+        self.recording_program_choice = ttk.Combobox(recordings_row, state="readonly", width=36)
+        self.recording_program_choice.pack(side="left", padx=(8, 6), fill="x", expand=True)
+        self.recording_program_choice.bind("<<ComboboxSelected>>", self.show_program_recordings)
+        self.recording_list = tk.Listbox(body, height=4, exportselection=False)
+        self.recording_list.pack(fill="x", pady=(0, 9))
+        self.recording_list.bind("<<ListboxSelect>>", self.show_recording_details)
+
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
         columns = ("control", "kind", "confidence", "state")
@@ -316,21 +327,72 @@ class Clickbot:
         except Exception as exc:
             self.status.set(f"Could not attach to programme: {exc}")
 
+    def _program_identity(self, hwnd):
+        try:
+            import win32process
+            _, pid = win32process.GetWindowThreadProcessId(hwnd)
+            process = psutil.Process(pid)
+            return process.exe().casefold(), process.name()
+        except Exception:
+            title = win32gui.GetWindowText(hwnd) if hwnd and win32gui.IsWindow(hwnd) else "Unknown programme"
+            return "title:" + title.casefold(), title
+
     def load_demonstrations(self):
         try:
             data = json.loads(DEMO_PATH.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
+            if isinstance(data, dict):
+                return data
+            grouped = {}
+            for recording in data if isinstance(data, list) else []:
+                title = recording.get("window_title") or "Unknown programme"
+                key = "title:" + title.casefold()
+                grouped.setdefault(key, {"program_name": title, "recordings": []})
+                grouped[key]["recordings"].append(recording)
+            return grouped
         except (OSError, ValueError, TypeError):
-            return []
+            return {}
 
     def save_demonstrations(self):
         try:
             DEMO_PATH.parent.mkdir(parents=True, exist_ok=True)
-            DEMO_PATH.write_text(json.dumps(self.demonstrations[-500:], ensure_ascii=False, indent=2),
-                                 encoding="utf-8")
+            DEMO_PATH.write_text(json.dumps(self.demonstrations, ensure_ascii=False, indent=2), encoding="utf-8")
         except OSError as exc:
             self.set_status(f"Could not save demonstrations: {exc}")
 
+    def refresh_recording_lists(self, select_key=None):
+        entries = []
+        for key, group in self.demonstrations.items():
+            entries.append((group.get("program_name", key), key, len(group.get("recordings", []))))
+        entries.sort(key=lambda item: item[0].casefold())
+        self._recording_program_entries = entries
+        self.recording_program_choice["values"] = [f"{name} ({count})" for name, _, count in entries]
+        index = next((i for i, item in enumerate(entries) if item[1] == select_key), 0 if entries else -1)
+        if index >= 0:
+            self.recording_program_choice.current(index)
+            self.show_program_recordings()
+        else:
+            self.recording_program_choice.set("")
+            self.recording_list.delete(0, tk.END)
+
+    def show_program_recordings(self, _event=None):
+        index = self.recording_program_choice.current()
+        self.recording_list.delete(0, tk.END)
+        if index < 0 or index >= len(getattr(self, "_recording_program_entries", [])):
+            return
+        _, key, _ = self._recording_program_entries[index]
+        for number, recording in enumerate(self.demonstrations[key].get("recordings", []), 1):
+            stamp = recording.get("recorded_at", "Unknown date")
+            count = len(recording.get("events", []))
+            self.recording_list.insert(tk.END, f"Recording {number} - {stamp} - {count} events")
+
+    def show_recording_details(self, _event=None):
+        selection = self.recording_list.curselection()
+        index = self.recording_program_choice.current()
+        if not selection or index < 0:
+            return
+        _, key, _ = self._recording_program_entries[index]
+        recording = self.demonstrations[key]["recordings"][selection[0]]
+        self.status.set(f"Saved demonstration: {len(recording.get('events', []))} events. Stored for this programme only.")
     def _is_target_foreground(self):
         try:
             foreground = win32gui.GetForegroundWindow()
