@@ -606,7 +606,10 @@ class Clickbot:
                         return
                     class_name = win32gui.GetClassName(hwnd)
                     lowered_class = class_name.casefold()
-                    if lowered_class not in native_classes:
+                    if (lowered_class not in native_classes and
+                            not lowered_class.startswith((
+                                "windowsforms10.edit", "windowsforms10.combobox", "richedit"
+                            ))):
                         return
                     rect = win32gui.GetWindowRect(hwnd)
                     if rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
