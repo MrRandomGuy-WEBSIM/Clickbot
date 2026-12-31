@@ -190,8 +190,6 @@ class Clickbot:
         self.target_choice = ttk.Combobox(target_row, state="readonly")
         self.target_choice.pack(side="left", fill="x", expand=True)
         self.target_choice.bind("<<ComboboxSelected>>", self.select_target)
-        ttk.Button(target_row, text="Refresh programmes",
-                   command=self.refresh_windows).pack(side="left", padx=(8, 0))
 
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(0, 10))
@@ -225,7 +223,7 @@ class Clickbot:
         self.schedule_window_refresh()
 
     def schedule_window_refresh(self):
-        self.root.after(2500, self._automatic_window_refresh)
+        self.root.after(1000, self._automatic_window_refresh)
 
     def _automatic_window_refresh(self):
         self.refresh_windows()
