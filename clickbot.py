@@ -8,6 +8,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+from pynput import keyboard, mouse
+
 import cv2
 import numpy as np
 from PIL import ImageGrab
@@ -19,6 +21,7 @@ from pywinauto import Desktop
 
 APP_TITLE = "Clickbot"
 MODEL_PATH = Path.home() / ".clickbot" / "action_model.json"
+DEMO_PATH = Path.home() / ".clickbot" / "demonstrations.json"
 SAFE_WORDS = {
     "continue": 3.0, "next": 2.8, "ok": 2.2, "open": 2.0,
     "save": 1.8, "apply": 1.6, "done": 1.5, "finish": 1.5,
@@ -166,6 +169,13 @@ class Clickbot:
         self.policy = NeuralPolicy()
         self.action_count = 0
         self.cursor = VirtualCursor(root)
+        self.recording = False
+        self.demo_events = []
+        self.demo_keys_down = set()
+        self.last_move_recorded = 0.0
+        self.mouse_listener = None
+        self.keyboard_listener = None
+        self.demonstrations = self.load_demonstrations()
 
         style = ttk.Style()
         try:
@@ -198,6 +208,8 @@ class Clickbot:
         self.stop_button = ttk.Button(actions, text="Stop", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", padx=7)
         ttk.Button(actions, text="Scan now", command=self.scan).pack(side="left")
+        self.record_button = ttk.Button(actions, text="Record demonstration", command=self.toggle_recording)
+        self.record_button.pack(side="left", padx=7)
 
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
@@ -303,6 +315,133 @@ class Clickbot:
             self.status.set(f"Target selected: {title}. Start autonomous mode when ready.")
         except Exception as exc:
             self.status.set(f"Could not attach to programme: {exc}")
+
+    def load_demonstrations(self):
+        try:
+            data = json.loads(DEMO_PATH.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def save_demonstrations(self):
+        try:
+            DEMO_PATH.parent.mkdir(parents=True, exist_ok=True)
+            DEMO_PATH.write_text(json.dumps(self.demonstrations[-500:], ensure_ascii=False, indent=2),
+                                 encoding="utf-8")
+        except OSError as exc:
+            self.set_status(f"Could not save demonstrations: {exc}")
+
+    def _is_target_foreground(self):
+        try:
+            foreground = win32gui.GetForegroundWindow()
+            return bool(self.target_hwnd and
+                        win32gui.GetAncestor(foreground, win32con.GA_ROOT) == self.target_hwnd)
+        except Exception:
+            return False
+
+    def _focused_field_is_password(self):
+        try:
+            focused = self.target_window.get_focus()
+            return bool(focused.element_info.is_password)
+        except Exception:
+            return False
+
+    def _visible_control_names(self):
+        return [{"name": x["name"], "type": x["type"]}
+                for x in self.controls if not x.get("blocked")]
+
+    def toggle_recording(self):
+        if self.recording:
+            self.recording = False
+            if self.mouse_listener:
+                self.mouse_listener.stop()
+                self.mouse_listener = None
+            if self.keyboard_listener:
+                self.keyboard_listener.stop()
+                self.keyboard_listener = None
+            if self.demo_events:
+                self.demonstrations.append({
+                    "window_title": win32gui.GetWindowText(self.target_hwnd) if self.target_hwnd else "",
+                    "recorded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "events": self.demo_events[:]
+                })
+                self.save_demonstrations()
+            count = len(self.demo_events)
+            self.demo_events = []
+            self.record_button.config(text="Record demonstration")
+            self.status.set(f"Demonstration saved: {count} events. Clickbot can use it to learn.")
+            return
+
+        if not self.target_hwnd or not win32gui.IsWindow(self.target_hwnd):
+            self.status.set("Choose an open target programme before recording.")
+            return
+        if self.running:
+            self.status.set("Stop autonomous mode before recording a demonstration.")
+            return
+        self.demo_events = []
+        self.demo_keys_down.clear()
+        self.recording = True
+        self.record_button.config(text="Stop recording")
+        self.status.set("Recording only while the selected programme is active. Avoid entering passwords.")
+        self.mouse_listener = mouse.Listener(on_move=self._record_mouse_move,
+                                             on_click=self._record_mouse_click)
+        self.keyboard_listener = keyboard.Listener(on_press=self._record_key_press,
+                                                    on_release=self._record_key_release)
+        self.mouse_listener.start()
+        self.keyboard_listener.start()
+
+    def _record_mouse_move(self, x, y):
+        if not self.recording or not self._is_target_foreground():
+            return
+        now = time.monotonic()
+        if now - self.last_move_recorded < 0.08:
+            return
+        self.last_move_recorded = now
+        self.demo_events.append({"kind": "cursor", "x": int(x), "y": int(y),
+                                 "controls": self._visible_control_names()})
+
+    def _record_mouse_click(self, x, y, button, pressed):
+        if not self.recording or not self._is_target_foreground() or not pressed:
+            return
+        self.demo_events.append({
+            "kind": "click", "x": int(x), "y": int(y),
+            "button": str(button), "controls_before": self._visible_control_names()
+        })
+        threading.Timer(0.7, self._record_after_click).start()
+
+    def _record_after_click(self):
+        if self.recording and self._is_target_foreground():
+            self.demo_events.append({
+                "kind": "after_click", "controls_after": self._visible_control_names()
+            })
+
+    def _record_key_press(self, key):
+        if not self.recording or not self._is_target_foreground():
+            return
+        try:
+            key_name = key.char if key.char else str(key).replace("Key.", "")
+        except AttributeError:
+            key_name = str(key).replace("Key.", "")
+        self.demo_keys_down.add(key_name.casefold())
+        modifiers = [k for k in self.demo_keys_down
+                     if k in ("ctrl", "ctrl_l", "ctrl_r", "alt", "alt_l", "alt_r",
+                              "shift", "shift_l", "shift_r", "cmd", "cmd_l", "cmd_r")]
+        if modifiers and key_name.casefold() not in modifiers:
+            self.demo_events.append({
+                "kind": "shortcut", "keys": sorted(modifiers + [key_name.casefold()]),
+                "controls": self._visible_control_names()
+            })
+        elif not modifiers and len(key_name) == 1 and not self._focused_field_is_password():
+            self.demo_events.append({"kind": "text", "value": key_name})
+        elif key_name in ("enter", "tab", "esc", "backspace", "delete", "space"):
+            self.demo_events.append({"kind": "key", "key": key_name})
+
+    def _record_key_release(self, key):
+        try:
+            key_name = key.char if key.char else str(key).replace("Key.", "")
+            self.demo_keys_down.discard(key_name.casefold())
+        except AttributeError:
+            self.demo_keys_down.discard(str(key).replace("Key.", "").casefold())
 
     def inspect_controls(self):
         found = []
@@ -467,7 +606,7 @@ class Clickbot:
         self.running = True
         self.start_button.config(state="disabled")
         self.stop_button.config(state="normal")
-        self.status.set("Autonomous mode running. Click Stop at any time.")
+        self.status.set("Autonomous mode running. The on-screen Clickbot cursor shows each action. Click Stop at any time.")
         threading.Thread(target=self.agent_loop, daemon=True).start()
 
     def stop(self):
@@ -600,7 +739,6 @@ class Clickbot:
                     self.cursor.hide()
                     time.sleep(1)
                     continue
-                self.cursor.hide()
                 time.sleep(1.2)
                 after = self.signature()
                 changed = before != after
@@ -629,6 +767,8 @@ class Clickbot:
 
     def close(self):
         self.running = False
+        if self.recording:
+            self.toggle_recording()
         self.cursor.hide()
         self.root.destroy()
 
