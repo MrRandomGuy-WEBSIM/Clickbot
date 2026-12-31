@@ -829,7 +829,7 @@ class Clickbot:
         """Find installed shortcut targets without assuming one launcher is always best."""
         folders = [
             Path.home() / "Desktop",
-            Path(os.environ.get("PUBLIC", r"C:\\Users\\Public")) / "Desktop",
+            Path(os.environ.get("PUBLIC", "C:/Users/Public")) / "Desktop",
             Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
             Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
         ]
@@ -864,10 +864,13 @@ class Clickbot:
         """Use the real Windows Run dialog, pasting a discovered shortcut path."""
         try:
             import win32clipboard
+            old_clipboard = None
             self.press_global_shortcut("win", "r")
             time.sleep(0.8)
             win32clipboard.OpenClipboard()
             try:
+                if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                    old_clipboard = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
                 win32clipboard.EmptyClipboard()
                 win32clipboard.SetClipboardText('"' + shortcut_path + '"')
             finally:
@@ -875,6 +878,14 @@ class Clickbot:
             self.press_global_shortcut("ctrl", "v")
             time.sleep(0.2)
             self.press_global_shortcut("enter")
+            time.sleep(0.15)
+            if old_clipboard is not None:
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(old_clipboard)
+                finally:
+                    win32clipboard.CloseClipboard()
             return True
         except Exception as exc:
             self.set_status(f"Could not use the Run dialog: {exc}")
@@ -1272,7 +1283,7 @@ class Clickbot:
         if kind == "Edit":
             element.set_focus()
             suggestion = ""
-            if self.learn_texts_var.get() and not self._focused_field_is_password():
+            if not self._focused_field_is_password():
                 try:
                     current = element.get_value()
                 except Exception:
