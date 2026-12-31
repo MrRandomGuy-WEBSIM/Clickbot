@@ -347,8 +347,15 @@ class Clickbot:
             return False
 
     def _visible_control_names(self):
-        return [{"name": x["name"], "type": x["type"]}
-                for x in self.controls if not x.get("blocked")]
+        result = []
+        for x in self.controls:
+            if x.get("blocked"):
+                continue
+            r = x["rect"]
+            result.append({"name": x["name"], "type": x["type"],
+                           "left": int(r.left), "top": int(r.top),
+                           "right": int(r.right), "bottom": int(r.bottom)})
+        return result
 
     def toggle_recording(self):
         if self.recording:
@@ -359,6 +366,19 @@ class Clickbot:
             if self.keyboard_listener:
                 self.keyboard_listener.stop()
                 self.keyboard_listener = None
+            # Learn which detected control the user intentionally chose.
+            for event in self.demo_events:
+                if event.get("kind") != "click":
+                    continue
+                for control in event.get("controls_before", []):
+                    if (control["left"] <= event["x"] <= control["right"] and
+                            control["top"] <= event["y"] <= control["bottom"]):
+                        item = {"name": control["name"], "type": control["type"],
+                                "rect": ScreenRect(control["left"], control["top"],
+                                                   control["right"], control["bottom"]),
+                                "enabled": True}
+                        self.policy.learn(self.policy.features(item, len(event["controls_before"])), 1.0)
+                        break
             if self.demo_events:
                 self.demonstrations.append({
                     "window_title": win32gui.GetWindowText(self.target_hwnd) if self.target_hwnd else "",
@@ -411,6 +431,10 @@ class Clickbot:
 
     def _record_after_click(self):
         if self.recording and self._is_target_foreground():
+            try:
+                self.controls = self.inspect_controls()
+            except Exception:
+                pass
             self.demo_events.append({
                 "kind": "after_click", "controls_after": self._visible_control_names()
             })
