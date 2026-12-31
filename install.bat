@@ -1,14 +1,5 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-py -3 -m pip install --upgrade pip
-py -3 -m pip install -r requirements.txt
-if errorlevel 1 (
-  echo.
-  echo Installation failed. Make sure Python 3 is installed and available through the py launcher.
-  pause
-  exit /b 1
-)
-echo.
-echo Clickbot dependencies installed.
+echo Clickbot is distributed as a standalone Windows application.
+echo You do not need to install Python or run this file.
+echo Download Clickbot.exe from the latest successful Windows build in GitHub Actions.
 pause
