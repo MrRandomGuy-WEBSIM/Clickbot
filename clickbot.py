@@ -5,9 +5,10 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
-import pyautogui
+import win32api
+import win32con
 import win32gui
 from pywinauto import Desktop
 
@@ -16,32 +17,37 @@ MODEL_PATH = Path.home() / ".clickbot" / "action_model.json"
 SAFE_WORDS = {
     "continue": 3.0, "next": 2.8, "ok": 2.2, "open": 2.0,
     "save": 1.8, "apply": 1.6, "done": 1.5, "finish": 1.5,
-    "start": 1.3, "search": 1.0, "browse": 0.8, "back": 0.4,
+    "start": 1.3, "search": 1.0, "browse": 0.8, "select": 0.7,
+    "yes": 0.4, "back": 0.2,
 }
 BLOCKED_WORDS = {
     "delete", "remove", "erase", "format", "uninstall", "purchase",
     "buy", "pay", "send", "publish", "post", "submit", "transfer",
-    "shutdown", "restart", "overwrite", "reset", "factory"
+    "shutdown", "restart", "overwrite", "reset", "factory", "cancel",
+    "close", "exit", "quit", "discard", "revert", "clear",
 }
 INTERACTIVE_TYPES = {
     "Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox",
-    "RadioButton", "SplitButton", "ListItem", "TreeItem", "DataItem"
+    "RadioButton", "SplitButton", "ListItem", "TreeItem", "DataItem",
+    "ComboBox", "Edit", "List", "Menu",
 }
 
 
-class TinyNeuralPolicy:
-    """Small online-trained neural scorer; no external ML runtime required."""
+class NeuralPolicy:
+    """A tiny online-trained neural scorer. Its weights persist between runs."""
     def __init__(self):
-        self.weights = [0.15, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
-        self.bias = 0.0
+        self.weights = [0.1] * 10
+        self.bias = -0.15
         self.load()
 
     def load(self):
         try:
             data = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
-            self.weights = data["weights"]
-            self.bias = data["bias"]
-        except (OSError, ValueError, KeyError, TypeError):
+            weights = data.get("weights", [])
+            if len(weights) == 10:
+                self.weights = [float(x) for x in weights]
+                self.bias = float(data.get("bias", self.bias))
+        except (OSError, ValueError, TypeError):
             pass
 
     def save(self):
@@ -54,57 +60,94 @@ class TinyNeuralPolicy:
             pass
 
     @staticmethod
-    def sigmoid(value):
-        value = max(-20.0, min(20.0, value))
-        return 1.0 / (1.0 + math.exp(-value))
+    def sigmoid(x):
+        x = max(-18.0, min(18.0, x))
+        return 1.0 / (1.0 + math.exp(-x))
 
-    def features(self, control, total):
-        name = control["name"].casefold()
-        rect = control["rect"]
-        width = max(1, rect.width())
-        height = max(1, rect.height())
+    def features(self, item, total):
+        name = item["name"].casefold()
+        rect = item["rect"]
         useful = max((v for k, v in SAFE_WORDS.items() if k in name), default=0)
+        kind = item["type"]
+        area = max(1, rect.width() * rect.height())
         return [
-            1.0, min(useful / 3.0, 1.0),
-            1.0 if control["type"] == "Button" else 0.0,
-            1.0 if control["type"] in ("ListItem", "TreeItem", "DataItem") else 0.0,
-            min(width * height / 50000.0, 1.0),
-            1.0 if control.get("enabled", True) else 0.0,
+            1.0,
+            min(useful / 3.0, 1.0),
+            float(kind == "Button"),
+            float(kind in ("ListItem", "TreeItem", "DataItem")),
+            min(area / 50000.0, 1.0),
+            float(item.get("enabled", True)),
             min(total / 30.0, 1.0),
-            1.0 if name and "(unlabelled)" not in name else 0.0,
+            float(bool(name) and "(unlabelled)" not in name),
+            float(kind in ("Edit", "ComboBox")),
+            float(kind in ("TabItem", "MenuItem", "Hyperlink")),
         ]
 
     def predict(self, features):
         return self.sigmoid(sum(w * x for w, x in zip(self.weights, features)) + self.bias)
 
-    def learn(self, features, success):
-        target = 1.0 if success else 0.0
-        prediction = self.predict(features)
-        error = target - prediction
-        rate = 0.12
-        self.weights = [
-            w + rate * error * x for w, x in zip(self.weights, features)
-        ]
+    def learn(self, features, reward):
+        error = float(reward) - self.predict(features)
+        rate = 0.08
+        self.weights = [w + rate * error * x for w, x in zip(self.weights, features)]
         self.bias += rate * error
         self.save()
+
+
+class VirtualCursor:
+    """A visual-only cursor. Actions are sent to the target window, not the OS mouse."""
+    def __init__(self, root):
+        self.window = tk.Toplevel(root)
+        self.window.overrideredirect(True)
+        self.window.attributes("-topmost", True)
+        self.window.configure(bg="#ff00ff")
+        self.window.attributes("-transparentcolor", "#ff00ff")
+        self.canvas = tk.Canvas(self.window, width=24, height=32,
+                                bg="#ff00ff", highlightthickness=0)
+        self.canvas.pack()
+        self.canvas.create_polygon(
+            2, 2, 2, 27, 8, 21, 13, 31, 17, 29, 12, 19,
+            21, 19, fill="white", outline="black", width=1
+        )
+        self.window.withdraw()
+        self.hwnd = self.window.winfo_id()
+        self.window.update_idletasks()
+        self.hwnd = self.window.winfo_id()
+        try:
+            ex = win32gui.GetWindowLong(self.hwnd, win32con.GWL_EXSTYLE)
+            win32gui.SetWindowLong(
+                self.hwnd, win32con.GWL_EXSTYLE,
+                ex | win32con.WS_EX_TRANSPARENT | win32con.WS_EX_LAYERED |
+                win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_NOACTIVATE
+            )
+        except Exception:
+            pass
+
+    def move(self, x, y):
+        self.window.geometry(f"+{int(x)}+{int(y)}")
+        self.window.deiconify()
+        self.window.lift()
+
+    def hide(self):
+        self.window.withdraw()
 
 
 class Clickbot:
     def __init__(self, root):
         self.root = root
         self.root.title("Clickbot")
-        self.root.geometry("780x570")
-        self.root.minsize(680, 480)
+        self.root.geometry("790x590")
+        self.root.minsize(690, 500)
         self.root.configure(bg="#f3f4f6")
         self.controls = []
+        self.windows = []
         self.target_hwnd = None
         self.target_window = None
-        self.busy = False
         self.running = False
-        self.policy = TinyNeuralPolicy()
-        self.last_action = None
-        self.last_signature = None
+        self.busy = False
+        self.policy = NeuralPolicy()
         self.action_count = 0
+        self.cursor = VirtualCursor(root)
 
         style = ttk.Style()
         try:
@@ -118,19 +161,19 @@ class Clickbot:
         header.pack(fill="x")
         tk.Label(header, text="Clickbot", font=("Arial", 21, "bold"),
                  fg="white", bg="#202938").pack(anchor="w")
-        tk.Label(header, text="Autonomous Windows agent · learns which actions make progress",
+        tk.Label(header, text="Autonomous neural Windows agent",
                  font=("Arial", 10), fg="#d1d5db", bg="#202938").pack(anchor="w", pady=(3, 0))
 
         body = ttk.Frame(root, padding=14)
         body.pack(fill="both", expand=True)
-
         ttk.Label(body, text="Target programme").pack(anchor="w")
         target_row = ttk.Frame(body)
         target_row.pack(fill="x", pady=(4, 10))
         self.target_choice = ttk.Combobox(target_row, state="readonly")
         self.target_choice.pack(side="left", fill="x", expand=True)
         self.target_choice.bind("<<ComboboxSelected>>", self.select_target)
-        ttk.Button(target_row, text="Refresh programmes", command=self.refresh_windows).pack(side="left", padx=(8, 0))
+        ttk.Button(target_row, text="Refresh programmes",
+                   command=self.refresh_windows).pack(side="left", padx=(8, 0))
 
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(0, 10))
@@ -142,36 +185,36 @@ class Clickbot:
 
         self.target_label = ttk.Label(body, text="Choose a target programme.")
         self.target_label.pack(anchor="w", pady=(0, 8))
-
         columns = ("control", "kind", "confidence", "state")
-        self.table = ttk.Treeview(body, columns=columns, show="headings", height=11)
+        self.table = ttk.Treeview(body, columns=columns, show="headings", height=12)
         for col, title, width in [
-            ("control", "Detected control", 330), ("kind", "Type", 105),
+            ("control", "Detected control", 340), ("kind", "Type", 105),
             ("confidence", "Neural score", 105), ("state", "Status", 105)
         ]:
             self.table.heading(col, text=title)
             self.table.column(col, width=width, anchor="w")
         self.table.pack(fill="both", expand=True)
 
+        self.status = tk.StringVar(value="Choose a programme, then start autonomous mode.")
+        self.progress = tk.StringVar(value="Actions: 0 · Neural model: ready")
         footer = ttk.Frame(body)
         footer.pack(fill="x", pady=(10, 0))
-        self.status = tk.StringVar(value="Choose a programme, then start autonomous mode.")
-        ttk.Label(footer, textvariable=self.status, wraplength=700).pack(anchor="w")
-        self.progress = tk.StringVar(value="Actions: 0 · Neural model: ready")
+        ttk.Label(footer, textvariable=self.status, wraplength=740).pack(anchor="w")
         ttk.Label(footer, textvariable=self.progress).pack(anchor="w", pady=(4, 0))
 
         self.refresh_windows()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
-    def set_status(self, value):
-        self.root.after(0, self.status.set, value)
+    def set_status(self, message):
+        self.root.after(0, self.status.set, message)
 
     def refresh_windows(self):
         windows = []
         def collect(hwnd, _):
             try:
                 title = win32gui.GetWindowText(hwnd).strip()
-                if win32gui.IsWindowVisible(hwnd) and title and title != APP_TITLE:
+                if (win32gui.IsWindowVisible(hwnd) and title and
+                        title != APP_TITLE and hwnd != self.root.winfo_id()):
                     windows.append((title, hwnd))
             except Exception:
                 pass
@@ -181,8 +224,8 @@ class Clickbot:
         self.target_choice["values"] = [f"{title}  [window {hwnd}]" for title, hwnd in windows]
         if windows and self.target_choice.current() < 0:
             foreground = win32gui.GetForegroundWindow()
-            match = next((i for i, item in enumerate(windows) if item[1] == foreground), 0)
-            self.target_choice.current(match)
+            index = next((i for i, item in enumerate(windows) if item[1] == foreground), 0)
+            self.target_choice.current(index)
             self.select_target()
         elif not windows:
             self.target_label.config(text="No other open programmes were found.")
@@ -196,25 +239,9 @@ class Clickbot:
             self.target_hwnd = hwnd
             self.target_window = Desktop(backend="uia").window(handle=hwnd)
             self.target_label.config(text=f"Target: {title}")
-            self.status.set(f"Target selected: {title}. Click Start autonomous mode.")
+            self.status.set(f"Target selected: {title}. Start autonomous mode when ready.")
         except Exception as exc:
             self.status.set(f"Could not attach to programme: {exc}")
-
-    def scan(self):
-        if self.busy or self.running:
-            return
-        if not self.target_window:
-            self.status.set("Choose a target programme first.")
-            return
-        self.busy = True
-        self.status.set("Inspecting target programme…")
-        threading.Thread(target=self._scan_worker, daemon=True).start()
-
-    def _scan_worker(self):
-        self.controls = self.inspect_controls()
-        self.root.after(0, self.populate)
-        self.busy = False
-        self.set_status(f"Found {len(self.controls)} usable controls in the selected programme.")
 
     def inspect_controls(self):
         found = []
@@ -242,26 +269,41 @@ class Clickbot:
             pass
         return found
 
+    def rank_controls(self):
+        ranked = []
+        for item in self.controls:
+            if item["blocked"]:
+                continue
+            features = self.policy.features(item, len(self.controls))
+            score = self.policy.predict(features)
+            ranked.append((score, item, features))
+        ranked.sort(key=lambda entry: entry[0], reverse=True)
+        return ranked
+
     def populate(self):
-        for item in self.table.get_children():
-            self.table.delete(item)
-        ranked = self.rank_controls()
-        for control, score in ranked[:100]:
-            state = "Restricted" if control["blocked"] else "Available"
+        for row in self.table.get_children():
+            self.table.delete(row)
+        for score, item, _ in self.rank_controls()[:100]:
             self.table.insert("", "end", values=(
-                control["name"], control["type"], f"{score:.2f}", state
+                item["name"], item["type"], f"{score:.2f}",
+                "Restricted" if item["blocked"] else "Available"
             ))
 
-    def rank_controls(self):
-        candidates = []
-        for control in self.controls:
-            if control["blocked"]:
-                continue
-            features = self.policy.features(control, len(self.controls))
-            score = self.policy.predict(features)
-            candidates.append((control, score, features))
-        candidates.sort(key=lambda item: item[1], reverse=True)
-        return [(c, s) for c, s, _ in candidates]
+    def scan(self):
+        if self.busy or self.running:
+            return
+        if not self.target_window:
+            self.status.set("Choose a target programme first.")
+            return
+        self.busy = True
+        self.status.set("Inspecting target programme…")
+        threading.Thread(target=self._scan_worker, daemon=True).start()
+
+    def _scan_worker(self):
+        self.controls = self.inspect_controls()
+        self.root.after(0, self.populate)
+        self.busy = False
+        self.set_status(f"Found {len(self.controls)} controls in the selected programme.")
 
     def signature(self):
         try:
@@ -287,100 +329,150 @@ class Clickbot:
 
     def stop(self):
         self.running = False
+        self.cursor.hide()
         self.start_button.config(state="normal")
         self.stop_button.config(state="disabled")
         self.status.set("Autonomous mode stopped.")
 
+    def activate(self, item):
+        element = item["element"]
+        kind = item["type"]
+        # UI Automation patterns invoke controls without moving the physical mouse.
+        if kind in ("Button", "Hyperlink", "MenuItem", "TabItem", "SplitButton"):
+            element.invoke()
+            return "invoked"
+        if kind in ("CheckBox", "RadioButton"):
+            try:
+                element.toggle()
+                return "toggled"
+            except Exception:
+                element.select()
+                return "selected"
+        if kind in ("ListItem", "TreeItem", "DataItem"):
+            try:
+                element.select()
+                return "selected"
+            except Exception:
+                element.invoke()
+                return "invoked"
+        if kind in ("ComboBox", "List"):
+            element.set_focus()
+            self.post_key(win32con.VK_SPACE)
+            return "keyboard"
+        if kind == "Edit":
+            element.set_focus()
+            return "focused"
+        element.set_focus()
+        self.post_key(win32con.VK_RETURN)
+        return "keyboard"
+
+    def post_key(self, key, modifiers=()):
+        hwnd = self.target_hwnd
+        for modifier in modifiers:
+            win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, modifier, 0)
+        win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, key, 0)
+        win32gui.PostMessage(hwnd, win32con.WM_KEYUP, key, 0)
+        for modifier in reversed(modifiers):
+            win32gui.PostMessage(hwnd, win32con.WM_KEYUP, modifier, 0)
+
+    def virtual_drag(self, source, target):
+        a, b = source["rect"], target["rect"]
+        sx, sy = (a.left + a.right) // 2, (a.top + a.bottom) // 2
+        tx, ty = (b.left + b.right) // 2, (b.top + b.bottom) // 2
+        self.cursor.move(sx, sy)
+        time.sleep(0.25)
+        self.cursor.move(tx, ty)
+        # Deliver mouse messages directly to the selected target window.
+        try:
+            for x, y, msg in [
+                (sx, sy, win32con.WM_LBUTTONDOWN),
+                (tx, ty, win32con.WM_MOUSEMOVE),
+                (tx, ty, win32con.WM_LBUTTONUP),
+            ]:
+                point = win32gui.ScreenToClient(self.target_hwnd, (x, y))
+                packed = win32api.MAKELONG(point[0], point[1])
+                win32gui.PostMessage(self.target_hwnd, msg,
+                                     win32con.MK_LBUTTON if msg == win32con.WM_MOUSEMOVE else 0,
+                                     packed)
+            self.set_status(f'Drag gesture: "{source["name"]}" to "{target["name"]}".')
+            return True
+        except Exception:
+            return False
+        finally:
+            time.sleep(0.35)
+            self.cursor.hide()
+
     def agent_loop(self):
-        idle_rounds = 0
+        idle = 0
         while self.running:
             try:
                 if not win32gui.IsWindow(self.target_hwnd):
                     self.set_status("Target programme closed. Stopping.")
                     break
-                controls = self.inspect_controls()
-                self.controls = controls
-                ranked = []
-                for control in controls:
-                    if control["blocked"]:
-                        continue
-                    features = self.policy.features(control, len(controls))
-                    score = self.policy.predict(features)
-                    ranked.append((score, control, features))
-                ranked.sort(key=lambda item: item[0], reverse=True)
+                self.controls = self.inspect_controls()
+                ranked = self.rank_controls()
                 self.root.after(0, self.populate)
                 if not ranked:
-                    idle_rounds += 1
-                    self.set_status("No safe actions found. Waiting for the target programme to change…")
-                    time.sleep(2)
+                    idle += 1
+                    self.set_status("No safe actions found. Waiting for the programme…")
+                    if idle >= 4:
+                        break
+                    time.sleep(1.5)
                     continue
 
-                # Explore among the strongest choices, but never choose a restricted action.
-                pool = ranked[:min(3, len(ranked))]
-                score, chosen, features = random.choice(pool)
+                # Explore randomly among the strongest candidates; learned scores bias the draw.
+                pool = ranked[:min(5, len(ranked))]
+                weights = [max(0.05, score) ** 2 for score, _, _ in pool]
+                chosen_index = random.choices(range(len(pool)), weights=weights, k=1)[0]
+                score, item, features = pool[chosen_index]
                 before = self.signature()
                 try:
                     self.target_window.set_focus()
-                    chosen["element"].click_input()
+                    self.cursor.move((item["rect"].left + item["rect"].right) // 2,
+                                     (item["rect"].top + item["rect"].bottom) // 2)
+                    action = self.activate(item)
                     self.action_count += 1
-                    self.last_action = chosen["name"]
-                    self.set_status(f'Clicked "{chosen["name"]}" · neural score {score:.2f}')
+                    self.set_status(f'Autonomous {action}: "{item["name"]}" · neural score {score:.2f}')
                 except Exception as exc:
-                    self.policy.learn(features, False)
-                    self.set_status(f'Could not activate "{chosen["name"]}": {exc}')
+                    self.policy.learn(features, 0.0)
+                    self.set_status(f'Could not use "{item["name"]}": {exc}')
+                    self.cursor.hide()
                     time.sleep(1)
                     continue
-
-                time.sleep(1.3)
+                self.cursor.hide()
+                time.sleep(1.2)
                 after = self.signature()
                 changed = before != after
-                # Reward a changed interface; penalise no-op actions so the policy adapts.
-                self.policy.learn(features, changed)
-                self.progress.set(f"Actions: {self.action_count} · Last action: {self.last_action} · Learned: {'progress' if changed else 'no change'}")
+                self.policy.learn(features, 1.0 if changed else 0.0)
+                self.root.after(0, self.progress.set,
+                    f"Actions: {self.action_count} · Last: {item['name']} · "
+                    f"Learned: {'interface changed' if changed else 'no visible change'}")
 
-                # Try a conservative drag when the target exposes reorderable list items.
+                # Drag is attempted only on list-like controls after a no-change action.
                 if self.running and not changed:
-                    self.try_drag(controls)
-                idle_rounds = idle_rounds + 1 if not changed else 0
-                if idle_rounds >= 4:
-                    self.set_status("No progress detected after several attempts. Pausing for safety.")
+                    items = [x for x in self.controls
+                             if x["type"] in ("ListItem", "TreeItem", "DataItem")
+                             and not x["blocked"]]
+                    if len(items) >= 2:
+                        items.sort(key=lambda x: (x["rect"].top, x["rect"].left))
+                        self.virtual_drag(items[0], items[1])
+                idle = idle + 1 if not changed else 0
+                if idle >= 5:
+                    self.set_status("No progress detected. Pausing autonomously.")
                     break
-                time.sleep(1.0)
+                time.sleep(0.9)
             except Exception as exc:
                 self.set_status(f"Agent paused after an error: {exc}")
                 break
         self.root.after(0, self.stop)
 
-    def try_drag(self, controls):
-        if not self.running:
-            return False
-        items = [c for c in controls if c["type"] in ("ListItem", "TreeItem", "DataItem") and not c["blocked"]]
-        if len(items) < 2:
-            return False
-        # Reorder only adjacent entries in the same visible list; never drag arbitrary buttons.
-        items.sort(key=lambda c: (c["rect"].top, c["rect"].left))
-        source, target = items[0], items[1]
-        sx = (source["rect"].left + source["rect"].right) // 2
-        sy = (source["rect"].top + source["rect"].bottom) // 2
-        tx = (target["rect"].left + target["rect"].right) // 2
-        ty = (target["rect"].top + target["rect"].bottom) // 2
-        try:
-            self.target_window.set_focus()
-            pyautogui.moveTo(sx, sy, duration=0.15)
-            pyautogui.dragTo(tx, ty, duration=0.45, button="left")
-            self.set_status(f'Dragged "{source["name"]}" towards "{target["name"]}".')
-            time.sleep(0.8)
-            return True
-        except Exception:
-            return False
-
     def close(self):
         self.running = False
+        self.cursor.hide()
         self.root.destroy()
 
 
 def main():
-    pyautogui.FAILSAFE = True
     root = tk.Tk()
     Clickbot(root)
     root.mainloop()
