@@ -7,6 +7,10 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+import cv2
+import numpy as np
+from PIL import ImageGrab
+
 import win32api
 import win32con
 import win32gui
@@ -31,6 +35,18 @@ INTERACTIVE_TYPES = {
     "RadioButton", "SplitButton", "ListItem", "TreeItem", "DataItem",
     "ComboBox", "Edit", "List", "Menu",
 }
+
+
+class ScreenRect:
+    def __init__(self, left, top, right, bottom):
+        self.left, self.top = left, top
+        self.right, self.bottom = right, bottom
+
+    def width(self):
+        return self.right - self.left
+
+    def height(self):
+        return self.bottom - self.top
 
 
 class NeuralPolicy:
@@ -73,7 +89,7 @@ class NeuralPolicy:
         return [
             1.0,
             min(useful / 3.0, 1.0),
-            float(kind == "Button"),
+            float(kind in ("Button", "VisualButton")),
             float(kind in ("ListItem", "TreeItem", "DataItem")),
             min(area / 50000.0, 1.0),
             float(item.get("enabled", True)),
@@ -312,7 +328,60 @@ class Clickbot:
                     continue
         except Exception:
             pass
+
+        # Fallback for custom-rendered interfaces which expose no UIA buttons.
+        if len(found) < 3:
+            found.extend(self.inspect_visual_buttons())
         return found
+
+    def inspect_visual_buttons(self):
+        visual = []
+        try:
+            if not self.target_hwnd or not win32gui.IsWindow(self.target_hwnd):
+                return visual
+            left, top, right, bottom = win32gui.GetWindowRect(self.target_hwnd)
+            if right - left < 100 or bottom - top < 100:
+                return visual
+            screenshot = ImageGrab.grab(bbox=(left, top, right, bottom)).convert("RGB")
+            image = cv2.cvtColor(np.asarray(screenshot), cv2.COLOR_RGB2GRAY)
+            blurred = cv2.GaussianBlur(image, (5, 5), 0)
+            edges = cv2.Canny(blurred, 45, 135)
+            contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            candidates = []
+            for contour in contours:
+                perimeter = cv2.arcLength(contour, True)
+                polygon = cv2.approxPolyDP(contour, 0.035 * perimeter, True)
+                if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+                    continue
+                x, y, w, h = cv2.boundingRect(polygon)
+                if w < 38 or h < 19 or w > 420 or h > 115:
+                    continue
+                ratio = w / float(h)
+                if ratio < 1.05 or ratio > 8.0 or cv2.contourArea(contour) < 500:
+                    continue
+                candidates.append((x, y, w, h))
+
+            candidates.sort(key=lambda item: item[2] * item[3], reverse=True)
+            accepted = []
+            for x, y, w, h in candidates:
+                cx, cy = x + w / 2, y + h / 2
+                if any(ax <= cx <= ax + aw and ay <= cy <= ay + ah
+                       for ax, ay, aw, ah in accepted):
+                    continue
+                accepted.append((x, y, w, h))
+                visual.append({
+                    "element": None,
+                    "name": f"Visual button candidate {len(visual) + 1}",
+                    "type": "VisualButton",
+                    "rect": ScreenRect(left + x, top + y, left + x + w, top + y + h),
+                    "blocked": False,
+                    "enabled": True,
+                })
+                if len(visual) >= 30:
+                    break
+        except Exception as exc:
+            self.set_status(f"Visual scan unavailable: {exc}")
+        return visual
 
     def rank_controls(self):
         ranked = []
@@ -382,6 +451,20 @@ class Clickbot:
     def activate(self, item):
         element = item["element"]
         kind = item["type"]
+        if kind == "VisualButton":
+            rect = item["rect"]
+            x = (rect.left + rect.right) // 2
+            y = (rect.top + rect.bottom) // 2
+            self.cursor.move(x, y)
+            child = win32gui.WindowFromPoint((x, y))
+            if not child or win32gui.GetAncestor(child, win32con.GA_ROOT) != self.target_hwnd:
+                child = self.target_hwnd
+            point = win32gui.ScreenToClient(child, (x, y))
+            packed = win32api.MAKELONG(point[0], point[1])
+            win32gui.PostMessage(child, win32con.WM_MOUSEMOVE, 0, packed)
+            win32gui.PostMessage(child, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, packed)
+            win32gui.PostMessage(child, win32con.WM_LBUTTONUP, 0, packed)
+            return "visual click"
         # UI Automation patterns invoke controls without moving the physical mouse.
         if kind in ("Button", "Hyperlink", "MenuItem", "TabItem", "SplitButton"):
             element.invoke()
