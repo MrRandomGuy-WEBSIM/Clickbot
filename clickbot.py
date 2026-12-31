@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import random
@@ -420,14 +421,26 @@ class Clickbot:
         self.set_status(f"Found {len(self.controls)} controls in the selected programme.")
 
     def signature(self):
+        controls = ()
         try:
-            return tuple(sorted(
+            controls = tuple(sorted(
                 (e.element_info.control_type, e.element_info.name)
                 for e in self.target_window.descendants()
                 if e.element_info.visible
             ))
         except Exception:
-            return ()
+            pass
+        # Custom engines have no UIA tree, so compare a compact screenshot
+        # fingerprint to notice screen changes after a visual click.
+        visual_hash = ""
+        try:
+            left, top, right, bottom = win32gui.GetWindowRect(self.target_hwnd)
+            shot = ImageGrab.grab(bbox=(left, top, right, bottom)).convert("L")
+            tiny = shot.resize((32, 32))
+            visual_hash = hashlib.sha1(tiny.tobytes()).hexdigest()
+        except Exception:
+            pass
+        return controls, visual_hash
 
     def start(self):
         if self.running:
