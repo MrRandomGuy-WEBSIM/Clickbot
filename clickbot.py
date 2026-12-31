@@ -1289,7 +1289,7 @@ class Clickbot:
                 except Exception:
                     current = ""
                 if not current:
-                    suggestion = self.text_memory.suggest_for_field(item.get("name", ""))
+                    suggestion = self._compose_input_text(item)
                     if suggestion:
                         element.set_edit_text(suggestion)
             if suggestion and self._should_submit_input(item):
