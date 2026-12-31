@@ -729,9 +729,15 @@ class Clickbot:
 
     def _scan_worker(self):
         self.controls = self.inspect_controls()
+        input_count = sum(
+            item["type"] in ("Edit", "NativeEdit", "ComboBox", "NativeComboBox", "Spinner")
+            for item in self.controls
+        )
         self.root.after(0, self.populate)
         self.busy = False
-        self.set_status(f"Found {len(self.controls)} controls in the selected programme.")
+        self.set_status(
+            f"Found {len(self.controls)} controls, including {input_count} text or combo-box inputs."
+        )
 
     def signature(self):
         controls = ()
